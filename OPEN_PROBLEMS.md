@@ -60,11 +60,10 @@ cave-carving distributions.
 
 ## Animated-media size and palette stability
 
-Tracked GIFs must balance readable tiles, coherent global palettes, and a
-reasonable repository footprint. A shared palette or modern video alternative
-could reduce flicker and banding, but any change needs GitHub README support and
-visual regression checks. The generation script should eventually enforce
-media dimensions and file-size budgets.
+Tracked GIFs now use shared global 255-color palettes with delta compositing
+and automated dimension, aspect-ratio, file-size (`< 2.5 MB`), non-zero map
+motion, and determinism checks (`scripts/qa_media.py`). Future work could also
+offer modern MP4/WebM video alternatives where host Markdown renderers permit.
 
 ## Scientific verification
 

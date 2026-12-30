@@ -149,31 +149,33 @@ This roadmap converts TerraExplorer from an educational approximation with proto
 
 ---
 
-## Phase 4 — Rebuild README Visuals & Final Editorial Polish
+## Phase 4 — Rebuild README Visuals & Final Editorial Polish ✅
+
+**Status:** Completed and verified.
 
 **Goal:** Preserve the README's strong narrative prose while replacing every stretched, frozen, or cluttered visual with accurate, high-craft figures and automated media QA.
 
 ### Deliverables
-- [ ] **Hero generation animation (`docs/media/terraexplorer_generation.gif`):**
-  - True `3.5:1` panoramic ratio (e.g., `1120 × 320` or wide overview + synchronized `1:1` detail crop) — **no 2× vertical stretch**.
-  - Optimized shared palette with file-size budget (target `< 2.5 MB` vs current `6.75 MB`).
-- [ ] **Idle world evolution & containment lab GIFs:**
-  - `idle_corruption.gif`, `idle_crimson.gif`, `idle_opposition.gif`, and `containment_lab.gif` powered by the Phase 2 `hardUpdateWorld` + `SpreadGrass` engine.
-  - Carefully chosen starting crops & iteration pacing so **every frame shows visible active frontier progression** (e.g., `idle_opposition.gif` starts with pure terrain between approaching Corruption and Hallow fronts so the viewer actually watches them collide and lock!).
-- [ ] **Feature Distribution (`docs/media/terraexplorer_world.png`):**
-  - 1D collision-free label solver so **zero leader lines cross**.
-  - Clear visual hierarchy (soft region frames for major landmarks; crisp legend counts for repeated cabins/tracks/caves; no ocean sky-box artifact).
-- [ ] **Spawn Heat Map (`docs/media/spawn_heatmap.png`):**
-  - Desaturated dark-slate terrain basemap underneath a bright, crisp viridis heat layer so underground & surface spawn opportunities read immediately.
-- [ ] **Biome Atlas (`docs/media/biome_atlas.png`) & World Layers (`docs/media/depth_descent.gif`):**
-  - Wider, higher-legibility biome cross-sections showcasing accurate dunes, trees, mushroom caverns, Aether, and Dungeon/Temple details.
-  - True-aspect `depth_descent.gif` (zero 3.47× vertical distortion!) smoothly panning a `1:1` vertical slice from Space to Underworld (target `< 2.5 MB`).
-- [ ] **README & desktop screenshot refresh:**
-  - Capture fresh PySide6 studio screenshot (`docs/media/gui.png`).
-  - Keep the README prose punchy and readable; trim redundant defensive caveats where accuracy is now genuinely achieved.
+- [x] **Hero generation animation (`docs/media/terraexplorer_generation.gif`):**
+  - True `3.5:1` panoramic ratio (`1120 × 320` map inside `1120 × 376`, 34 real milestone frames) — **no 2× vertical stretch**.
+  - Shared 255-color `FASTOCTREE` global palette + delta compositing (`disposal=1`): shrunk from `6.75 MB` / `3.37 MB` down to **`0.27 MB`** (well under `< 2.5 MB` budget) with vibrant Hallow pink & Shimmer violet preserved.
+- [x] **Idle world evolution & containment lab GIFs:**
+  - `idle_corruption.gif` (`0.30 MB`, `Ebon Spire` engulfing Desert dune around a buried Pyramid), `idle_crimson.gif` (`0.36 MB`, Crimson sweeping across the Aether dome), `idle_opposition.gif` (`0.39 MB`, Corruption vs Hallow colliding and locking across pure cavern stone), and `containment_lab.gif` (`0.38 MB`) powered by the Phase 2 `hardUpdateWorld` + `SpreadGrass` engine.
+  - Tuned frontier selection & iteration pacing so **every frame shows visible active frontier progression** (`min_map_delta >= 1.3%` across all idle/containment transitions).
+- [x] **Feature Distribution (`docs/media/terraexplorer_world.png`):**
+  - 1D collision-free label solver + staggered orthogonal elbow tracks and well-separated lower-hemisphere anchors so **zero leader lines cross or overlap**.
+  - Clear visual hierarchy (corner frames for hero landmarks; compact footer tally for repeated cabins/tracks/caves; no ocean sky-box artifact).
+- [x] **Spawn Heat Map (`docs/media/spawn_heatmap.png`):**
+  - Desaturated dark-slate terrain basemap underneath a bright, gamma-lifted viridis heat layer so underground cave, Dungeon, Temple, and Underworld spawn floors read immediately.
+- [x] **Biome Atlas (`docs/media/biome_atlas.png`) & World Layers (`docs/media/depth_descent.gif`):**
+  - 12 panoramic `180 × 115` biome cross-sections at `3px/tile` showcasing dunes, biome flora, mushroom caverns, Aether, Spider Nest, and Underworld details.
+  - True-aspect `depth_descent.gif` (`1.92 MB`, 42 strictly unique frames with duration-encoded pauses, zero 3.47× vertical distortion and zero duplicate frames) smoothly panning a `1:1` vertical slice from Space to Underworld.
+- [x] **README & desktop screenshot refresh:**
+  - Refreshed PySide6 desktop studio screenshot (`docs/media/gui.png`, `1440 × 860`).
+  - Kept README narrative prose sharp and removed stale caveats (`converted sand/ice IDs`, Tkinter / live desktop capture requirements) across `README.md`, `docs/VISUAL_FIDELITY.md`, `OPEN_PROBLEMS.md`, and `CHANGELOG.md`.
 
 ### Phase 4 Testing & QA Gate
-- **Automated media QA validator (`scripts/qa_media.py`):**
-  - Asserts every generated asset exists, matches expected dimensions, preserves native aspect ratio (within tolerance), stays under file-size budget, has **non-zero frame-to-frame pixel delta** across all animated GIFs (catching frozen/saturated loops automatically), and reproduces deterministically across back-to-back runs.
-- **Visual sign-off:** inspect every generated PNG and extracted GIF contact sheet at high resolution.
-- **Final end-to-end release check:** full `ruff`, `mypy`, `pytest --cov=terraexplorer`, `python -m build`, clean `git status`, and verified README rendering.
+- **Automated media QA validator (`scripts/qa_media.py` & `tests/test_media_qa.py`):**
+  - Verifies every README asset exists, matches expected dimensions and native aspect ratio, stays well under file-size budgets (total GIF footprint cut `19.71 MB` → **`3.62 MB`**), has strictly positive map-region frame-to-frame pixel delta across all 6 animated GIFs, and reproduces byte-for-byte deterministically across back-to-back runs (`--determinism`).
+- **Visual sign-off:** inspected every regenerated PNG and extracted GIF contact sheet at high resolution.
+- **Final end-to-end release check:** full `ruff`, `mypy`, `pytest --cov=terraexplorer`, `uv build` wheel/sdist hygiene, Markdown/image link audit, and clean git health.

@@ -7,6 +7,17 @@ All notable project changes are documented here. This project follows
 
 ### Changed
 
+- Rebuilt and compressed all README animations with a shared 255-color
+  `FASTOCTREE` global palette and delta compositing (`disposal=1`), slashing
+  total animated GIF size from `19.7 MB` to `< 4.5 MB` (every GIF well under
+  the `2.5 MB` budget) with zero palette flicker. Upgraded `terraexplorer_world.png`
+  with staggered non-overlapping elbow callouts, lifted underground cavern
+  legibility in `spawn_heatmap.png`, replaced duplicate pause frames in
+  `depth_descent.gif` with duration-paced unique frames, switched
+  `idle_corruption.gif` to an active multi-material frontier (`Ebon Spire`),
+  and added automated media QA validation (`scripts/qa_media.py`,
+  `tests/test_media_qa.py`) covering size budgets, native aspect ratios,
+  map-region motion deltas, and back-to-back determinism.
 - Rebuilt the desktop application from Tkinter to a modular **PySide6 / Qt
   Desktop Studio** (`terraexplorer/ui/` + `terraexplorer/gui.py`, optional
   `[gui]` extra) featuring a full-width true-aspect `3.5:1` panoramic overview

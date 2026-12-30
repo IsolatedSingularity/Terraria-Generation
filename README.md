@@ -458,13 +458,14 @@ runtime oracle are the primary evidence for accuracy work.
 ### Open problems
 
 Liquid transfer is conservative but does not model Terraria's complete settling
-cadence or pressure behavior. Biome spread now samples sources and reproduces
-the audited Sunflower and Chlorophyte proximity rules, but its iterations remain
-uncalibrated batches. Dungeon exploration and entrance geometry remain too
-compact; Floating Islands, cabins and several minor biomes retain representative
-geometry. Temple decoration, Living Tree rooms, full tile shapes, converted
-sand/ice IDs, shared RNG history, and secret-seed branches remain incomplete.
-The three-world comparison measures improvement, not general seed compatibility.
+cadence or pressure behavior. Biome spread models Terraria 1.4.5.7's
+`hardUpdateWorld` and `SpreadGrass` material conversions, Sunflower blocking,
+and Chlorophyte Mud growth/defense, though its iterations remain uncalibrated
+educational batches rather than elapsed in-game ticks. Secret-seed branches,
+shared whole-world vanilla RNG history, full tile-frame/slope bitmasks, and
+complete interior furniture placement remain out of scope. Multi-seed oracle
+validation tracks macro and micro accuracy rather than seed-for-seed
+compatibility.
 
 `archive/legacy/` (`Engine/`, `Code/`, `Advanced/`, `Plots/`, `References/`)
 holds historical research archives. They are not part of the runtime package
@@ -481,11 +482,13 @@ pytest --cov=terraexplorer
 python -m build
 ```
 
-Rebuild the nine generation figures and seed manifest with:
+Rebuild and validate the README figures, desktop studio capture, and seed
+manifest with:
 
 ```bash
 python -m scripts.generate_media
-python -m scripts.capture_gui  # requires a visible Windows desktop
+python -m scripts.capture_gui
+python -m scripts.qa_media --determinism
 ```
 
 Use `--output audit/media-check` for a fresh output directory. Branding assets

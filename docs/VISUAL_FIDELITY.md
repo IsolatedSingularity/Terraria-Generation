@@ -19,12 +19,12 @@ the optional local Terraria 1.4.5.7 corpus as a version-locked research target.
 |---|---|---|---|
 | README logo | Unchanged | Original project branding | No mechanical claim |
 | Generation animation | Regenerated | Frames are real pipeline snapshots | Pass handlers remain approximations |
-| GUI capture | UI-only | Controls, threading surface, map inspection, and pass log | Captured world predates this audit and is not fidelity evidence |
+| GUI capture | Regenerated (PySide6 offscreen) | Dual-viewport panoramic minimap, zoomed `4 x 4` pixel-art viewport, hover HUD, controls, and 107-pass inspector | UI surface evidence, not standalone `.wld` fidelity evidence |
 | Three idle-evolution animations | Regenerated | Three-tile reach, source-sampled batches, and opposed fronts | Iterations do not map to elapsed game time |
 | Feature Distribution | Regenerated | Bounds from actual generated structures, including underground cabins | Bounds do not prove vanilla frequency or topology |
 | Biome atlas | Regenerated | Equal-size crops selected from generated worlds | Crop selection is a presentation optimizer, not biome validation |
 | Containment laboratory | Regenerated | Trench, two-tile Sunflower, count-dependent Chlorophyte, and bastion interventions | Chlorophyte defense applies to evil conversion, not Hallow |
-| Depth descent | Regenerated | TerraExplorer's stored layer boundaries and a presentation-only camera stretch | Layer ratios are project coordinates, not recovered vanilla formulas |
+| Depth descent | Regenerated (`1:1` native tiles) | True square-pixel vertical pan through all five layer boundaries with zero vertical stretch | Layer boundaries are TerraExplorer coordinates derived from Small-world extrema |
 | Spawn heat map | Regenerated | Conditional ground-candidate column mass (2×3 clearance, 103-tile downward cap, lava and deep Honey/Shimmer exclusions) | Conditional geometry only — not `NPC.SpawnNPC`, a spawn-pool table, biome/light weighting, or a per-tick probability map |
 
 ## Structure findings

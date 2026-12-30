@@ -63,12 +63,62 @@ def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.Im
     return ImageFont.load_default()
 
 
-def _quantize_frames(frames: list[Image.Image]) -> list[Image.Image]:
-    """Quantize frames with crisp nearest-color mapping for clean, compact GIFs."""
+def _quantize_shared_palette(frames: list[Image.Image], colors: int = 255) -> list[Image.Image]:
+    """Build one shared palette across all frames to prevent flicker and shrink GIFs."""
+
+    if not frames:
+        return []
+    sample_count = min(len(frames), 8)
+    indices = sorted(
+        {round(i * (len(frames) - 1) / max(1, sample_count - 1)) for i in range(sample_count)}
+        | ({len(frames) - 2} if len(frames) >= 2 else set())
+        | {len(frames) - 1}
+    )
+    sample_w = min(frames[0].width, 480)
+    samples = [
+        frames[idx]
+        .convert("RGB")
+        .resize(
+            (sample_w, max(1, round(frames[idx].height * sample_w / max(1, frames[idx].width)))),
+            Image.Resampling.NEAREST,
+        )
+        for idx in indices
+    ]
+    strip_h = sum(im.height for im in samples)
+    composite = Image.new("RGB", (sample_w, strip_h))
+    y = 0
+    for im in samples:
+        composite.paste(im, (0, y))
+        y += im.height
+    palette_img = composite.quantize(
+        colors=colors,
+        method=Image.Quantize.FASTOCTREE,
+        dither=Image.Dither.NONE,
+    )
     return [
-        frame.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        frame.convert("RGB").quantize(palette=palette_img, dither=Image.Dither.NONE)
         for frame in frames
     ]
+
+
+def _save_gif(
+    frames: list[Image.Image],
+    path: Path,
+    duration: int | list[int],
+    *,
+    colors: int = 255,
+    disposal: int = 1,
+) -> None:
+    qframes = _quantize_shared_palette(frames, colors=colors)
+    qframes[0].save(
+        path,
+        save_all=True,
+        append_images=qframes[1:],
+        duration=duration,
+        loop=0,
+        optimize=True,
+        disposal=disposal,
+    )
 
 
 def build_icon() -> None:
@@ -234,15 +284,12 @@ def _save_readme_generation_gif(config: WorldConfig, path: Path) -> None:
             "post-generation WorldGen.meteor crater",
         )
     )
-    qframes = _quantize_frames(frames)
-    qframes[0].save(
+    _save_gif(
+        frames,
         path,
-        save_all=True,
-        append_images=qframes[1:],
-        duration=[400] * (len(qframes) - 1) + [2200],
-        loop=0,
-        optimize=True,
-        disposal=2,
+        duration=[400] * (len(frames) - 1) + [2200],
+        colors=255,
+        disposal=1,
     )
 
 
@@ -341,39 +388,63 @@ def _draw_clean_callout_row(
     image_box: tuple[int, int, int, int],
     side: str,
 ) -> None:
-    """Draw strictly non-crossing orthogonal elbow callouts above or below the map."""
+    """Draw strictly non-crossing staggered orthogonal callouts above or below the map."""
     image_x, image_y, image_width, image_height = image_box
     world_height, world_width = world_shape
     label_font = font(12, bold=True)
 
-    # Sort strictly by horizontal anchor position to guarantee zero line crossings.
+    # Sort strictly by horizontal anchor position to guarantee zero leader crossings.
     sorted_items = sorted(items, key=lambda item: item[1][0])
     anchors = [image_x + wx / world_width * image_width for _, (wx, _), _ in sorted_items]
     widths = [float(draw.textlength(label, font=label_font)) for label, _, _ in sorted_items]
     label_xs = _solve_non_crossing_x(
         anchors,
         widths,
-        min_x=float(image_x - 24),
-        max_x=float(image_x + image_width + 24),
+        min_x=float(image_x - 32),
+        max_x=float(image_x + image_width + 32),
         gap=18.0,
     )
 
-    for (label, (wx, wy), accent), lx in zip(sorted_items, label_xs, strict=True):
+    # Assign staggered elbow tracks when horizontal segments overlap in x so no lines collide.
+    segments = [(min(ax, lx), max(ax, lx)) for ax, lx in zip(anchors, label_xs, strict=True)]
+    tracks: list[list[tuple[float, float]]] = []
+    tiers: list[int] = []
+    for seg_lo, seg_hi in segments:
+        if seg_hi - seg_lo < 2.0:
+            tiers.append(0)
+            continue
+        placed_tier = None
+        for t_idx, track in enumerate(tracks):
+            if all(seg_hi + 4.0 < lo or seg_lo - 4.0 > hi for lo, hi in track):
+                track.append((seg_lo, seg_hi))
+                placed_tier = t_idx
+                break
+        if placed_tier is None:
+            placed_tier = len(tracks)
+            tracks.append([(seg_lo, seg_hi)])
+        tiers.append(placed_tier)
+
+    max_tier = max(tiers, default=0)
+    tier_step = 5
+    margin_pad = 12 + max_tier * tier_step
+
+    for (label, (wx, wy), accent), lx, tier in zip(sorted_items, label_xs, tiers, strict=True):
         ax = image_x + round(wx / world_width * image_width)
         ay = image_y + round(wy / world_height * image_height)
         lx_i = round(lx)
+        offset = 10 + tier * tier_step
         if side == "top":
-            elbow_y = image_y - 16
-            text_y = image_y - 38
-            stem_end = image_y - 20
+            elbow_y = image_y - offset
+            stem_end = image_y - margin_pad - 6
+            text_y = stem_end - 18
         else:
-            elbow_y = image_y + image_height + 16
-            text_y = image_y + image_height + 24
-            stem_end = image_y + image_height + 20
+            elbow_y = image_y + image_height + offset
+            stem_end = image_y + image_height + margin_pad + 6
+            text_y = stem_end + 4
 
-        # Orthogonal elbow line: straight vertical from anchor to margin, then clean elbow.
         draw.line((ax, ay, ax, elbow_y), fill=accent, width=1)
-        draw.line((ax, elbow_y, lx_i, elbow_y), fill=accent, width=1)
+        if abs(lx_i - ax) >= 2:
+            draw.line((ax, elbow_y, lx_i, elbow_y), fill=accent, width=1)
         draw.line((lx_i, elbow_y, lx_i, stem_end), fill=accent, width=1)
         draw.ellipse((ax - 3, ay - 3, ax + 3, ay + 3), fill=BG, outline=accent, width=2)
 
@@ -389,12 +460,12 @@ def _build_feature_distribution(world: GeneratedWorld) -> Image.Image:
         markers=False,
         material_texture=False,
     ).resize((1400, 400), Image.Resampling.NEAREST)
-    canvas = Image.new("RGB", (1560, 620), BG)
-    canvas.paste(rendered, (80, 114))
+    canvas = Image.new("RGB", (1560, 636), BG)
+    canvas.paste(rendered, (80, 122))
     draw = ImageDraw.Draw(canvas)
 
     # Crisp subtle frame around the panoramic map.
-    draw.rectangle((79, 113, 1480, 514), outline="#263449", width=1)
+    draw.rectangle((79, 121, 1480, 522), outline="#263449", width=1)
 
     title_font = font(22, bold=True)
     title = f"FEATURE DISTRIBUTION | {LARGE_WORLD_SEED.upper()}"
@@ -423,8 +494,8 @@ def _build_feature_distribution(world: GeneratedWorld) -> Image.Image:
             continue
         x0 = 80 + round(marker.x / world.shape[1] * 1400)
         x1 = 80 + round((marker.x + marker.width) / world.shape[1] * 1400)
-        y0 = 114 + round(marker.y / world.shape[0] * 400)
-        y1 = 114 + round((marker.y + marker.height) / world.shape[0] * 400)
+        y0 = 122 + round(marker.y / world.shape[0] * 400)
+        y1 = 122 + round((marker.y + marker.height) / world.shape[0] * 400)
         _draw_corner_frame(draw, x0, y0, max(x0 + 6, x1), max(y0 + 6, y1), color, arm=7)
 
     spawn_x = int(world.metadata["spawn_x"])
@@ -447,27 +518,69 @@ def _build_feature_distribution(world: GeneratedWorld) -> Image.Image:
     ]
     top_items = [(lbl, pt, col) for lbl, pt, col in top_candidates if pt is not None]
 
+    # Pick well-separated anchors across the lower hemisphere so elbows drop cleanly.
     evil_mask = np.isin(world.tiles, CORRUPTION_TILES + CRIMSON_TILES)
     hallow_mask = np.isin(world.tiles, HALLOW_TILES)
+    jungle_mask = world.biomes == Biome.JUNGLE
+    temple_pt = _marker_anchor(world, "Jungle temple")
+    jungle_pt = (max(480, jungle_x - 320), int(world.layers.rock_layer + 120))
+    if np.any(jungle_mask):
+        jy, jx = np.nonzero(jungle_mask)
+        left_x = int(np.percentile(jx, 18))
+        col_y = jy[np.abs(jx - left_x) < 12]
+        if len(col_y):
+            jungle_pt = (left_x, int(np.median(col_y)))
+
+    hive_markers = sorted(
+        (m for m in world.structures if m.kind == "Hive"),
+        key=lambda m: m.x + m.width // 2,
+    )
+    hive_pt = None
+    if hive_markers:
+        # Pick a Hive clearly left or right of the Temple to prevent anchor collision.
+        if temple_pt is not None:
+            left_hives = [m for m in hive_markers if (m.x + m.width // 2) < temple_pt[0] - 140]
+            chosen_hive = left_hives[-1] if left_hives else hive_markers[0]
+        else:
+            chosen_hive = hive_markers[len(hive_markers) // 2]
+        hive_pt = (chosen_hive.x + chosen_hive.width // 2, chosen_hive.y + chosen_hive.height // 2)
+
+    evil_pt = None
+    if np.any(evil_mask):
+        ey, ex = np.nonzero(evil_mask)
+        target_x = int(np.percentile(ex, 28))
+        col_y = ey[np.abs(ex - target_x) < 16]
+        evil_pt = (target_x, int(np.median(col_y)) if len(col_y) else int(np.median(ey)))
+
+    ruined_markers = sorted(
+        (m for m in world.structures if m.kind == "Ruined house"),
+        key=lambda m: abs((m.x + m.width // 2) - round(world.shape[1] * 0.51)),
+    )
+    ruined_pt = (
+        (ruined_markers[0].x + ruined_markers[0].width // 2, ruined_markers[0].y + 8)
+        if ruined_markers
+        else None
+    )
+
     bottom_candidates = [
         ("AETHER", _marker_anchor(world, "Aether"), "#c9a0ef"),
-        ("JUNGLE", (max(500, jungle_x - 180), int(world.layers.rock_layer + 120)), "#55b56a"),
-        ("JUNGLE TEMPLE", _marker_anchor(world, "Jungle temple"), "#e0a85a"),
-        ("HIVES", _marker_anchor(world, "Hive", prefer="median_x"), "#d99b38"),
-        ("DESERT", (desert_x, int(world.layers.rock_layer + 80)), "#d8bd75"),
-        ("CORRUPTION", _mask_anchor(evil_mask) if np.any(evil_mask) else None, "#a06cd5"),
-        ("RUINED HOUSES", _marker_anchor(world, "Ruined house", prefer="median_x"), "#f07b42"),
+        ("JUNGLE", jungle_pt, "#55b56a"),
+        ("HIVES", hive_pt, "#d99b38"),
+        ("JUNGLE TEMPLE", temple_pt, "#e0a85a"),
         (
             "GLOWING MUSHROOM",
             _marker_anchor(world, "Glowing mushroom", prefer="median_x"),
             "#707df0",
         ),
+        ("CORRUPTION", evil_pt, "#a06cd5"),
+        ("DESERT", (desert_x, int(world.layers.rock_layer + 80)), "#d8bd75"),
+        ("RUINED HOUSES", ruined_pt, "#f07b42"),
         ("HALLOW", _mask_anchor(hallow_mask) if np.any(hallow_mask) else None, "#e0a1d4"),
         ("UNDERGROUND OCEAN", _marker_anchor(world, "Underground ocean"), "#4da6d9"),
     ]
     bottom_items = [(lbl, pt, col) for lbl, pt, col in bottom_candidates if pt is not None]
 
-    image_box = (80, 114, 1400, 400)
+    image_box = (80, 122, 1400, 400)
     _draw_clean_callout_row(
         draw, top_items, world_shape=world.shape, image_box=image_box, side="top"
     )
@@ -492,7 +605,7 @@ def _build_feature_distribution(world: GeneratedWorld) -> Image.Image:
     )
     sum_font = font(12)
     draw.text(
-        ((canvas.width - draw.textlength(summary, font=sum_font)) / 2, 586),
+        ((canvas.width - draw.textlength(summary, font=sum_font)) / 2, 602),
         summary,
         fill=MUTED,
         font=sum_font,
@@ -531,28 +644,42 @@ def _find_opposition_window(world: GeneratedWorld) -> tuple[int, int]:
             left_edge = int(h_xs.max())
             right_edge = int(e_xs.min())
         gap = right_edge - left_edge
-        # Ideal visual gap: 25 to 95 tiles of convertible pure Stone between fronts!
-        if 18 <= gap <= 110:
+        # Ideal visual gap: 45 to 110 tiles of convertible pure Stone so fronts march & collide!
+        if 36 <= gap <= 125:
             cx = (left_edge + right_edge) // 2
             stone_band = np.count_nonzero(
                 world.tiles[
-                    max(0, y - 50) : min(world.shape[0], y + 50),
-                    max(0, cx - 90) : min(world.shape[1], cx + 90),
+                    max(0, y - 55) : min(world.shape[0], y + 55),
+                    max(0, cx - 95) : min(world.shape[1], cx + 95),
                 ]
                 == Tile.STONE
             )
-            score = stone_band - abs(gap - 52) * 35
+            score = stone_band - abs(gap - 72) * 38
             if score > best_score:
                 best_score = score
                 best_xy = (cx, y)
     return best_xy
 
 
+def _dilate_mask(mask: np.ndarray, radius: int = 8) -> np.ndarray:
+    """Fast separable binary dilation to locate active infection contact frontiers."""
+    h, w = mask.shape
+    out = mask.copy()
+    for shift in range(1, radius + 1):
+        out[:, shift:] |= mask[:, :-shift]
+        out[:, :-shift] |= mask[:, shift:]
+    vert = out.copy()
+    for shift in range(1, radius + 1):
+        vert[shift:, :] |= out[:-shift, :]
+        vert[:-shift, :] |= out[shift:, :]
+    return vert
+
+
 def build_idle_world_evolution() -> None:
     scenarios = (
         (
             "idle_corruption.gif",
-            "Chasm Crown",
+            "Ebon Spire",
             Evil.CORRUPTION,
             False,
             "CORRUPTION UNCHECKED",
@@ -579,42 +706,55 @@ def build_idle_world_evolution() -> None:
         if include_hallow:
             apply_hardmode(world, rng)
             center_x, center_y = _find_opposition_window(world)
-            iters_per_frame = 5
+            iters_per_frame = 4
         else:
             world.metadata["hardmode"] = True
-            # Frame the evil chasm's deep root where Ebonstone/Crimstone meets
-            # convertible Stone, Ice, Sand, and exposed Dirt caves so genuine
-            # 1.4.5.7 multi-material conversion is unmistakably active.
+            # Frame a genuine active contact frontier where Ebonstone/Crimstone borders
+            # broad Stone/Ice/Sand/Sandstone host terrain so conversion advances visibly.
             center_x = int(world.metadata["evil_x"])
             evil_set = CORRUPTION_TILES if evil is Evil.CORRUPTION else CRIMSON_TILES
             evil_mask = np.isin(world.tiles, evil_set)
             hosts_mask = np.isin(
                 world.tiles,
-                (Tile.STONE, Tile.ICE, Tile.SAND, Tile.HARDENED_SAND, Tile.SANDSTONE),
+                (
+                    Tile.STONE,
+                    Tile.ICE,
+                    Tile.SAND,
+                    Tile.HARDENED_SAND,
+                    Tile.SANDSTONE,
+                    Tile.MOSS_GREEN,
+                    Tile.MOSS_BLUE,
+                    Tile.MOSS_RED,
+                    Tile.MOSS_PURPLE,
+                ),
             )
+            frontier_hosts = hosts_mask & _dilate_mask(evil_mask, radius=6)
             ey_pts, ex_pts = np.nonzero(evil_mask)
             best_xy = (center_x, world.layers.world_surface + 65)
             if len(ey_pts):
                 best_score = -1
                 y_lo = max(110, int(ey_pts.min()) + 20)
-                y_hi = min(world.shape[0] - 110, int(ey_pts.max()) + 40)
-                x_lo = max(160, int(ex_pts.min()) - 20)
-                x_hi = min(world.shape[1] - 160, int(ex_pts.max()) + 20)
-                for cy in range(y_lo, y_hi + 1, 16):
-                    for cx in range(x_lo, x_hi + 1, 24):
+                y_hi = min(world.shape[0] - 110, int(ey_pts.max()) + 60)
+                x_lo = max(160, int(ex_pts.min()) - 40)
+                x_hi = min(world.shape[1] - 160, int(ex_pts.max()) + 40)
+                for cy in range(y_lo, y_hi + 1, 14):
+                    for cx in range(x_lo, x_hi + 1, 20):
                         e_cnt = int(
                             np.count_nonzero(evil_mask[cy - 60 : cy + 60, cx - 90 : cx + 90])
                         )
                         h_cnt = int(
                             np.count_nonzero(hosts_mask[cy - 60 : cy + 60, cx - 90 : cx + 90])
                         )
-                        if e_cnt >= 900 and h_cnt >= 2500:
-                            score = min(e_cnt, 5500) + min(h_cnt, 9000)
+                        f_cnt = int(
+                            np.count_nonzero(frontier_hosts[cy - 60 : cy + 60, cx - 90 : cx + 90])
+                        )
+                        if e_cnt >= 900 and h_cnt >= 3500 and f_cnt >= 250:
+                            score = f_cnt * 6 + min(e_cnt, 5500) + min(h_cnt, 11000)
                             if score > best_score:
                                 best_score = score
                                 best_xy = (cx, cy)
             center_x, center_y = best_xy
-            iters_per_frame = 5
+            iters_per_frame = 3 if evil is Evil.CORRUPTION else 5
 
         world = crop_world(world, center_x - 152, center_y - 102, 304, 204)
 
@@ -641,15 +781,12 @@ def build_idle_world_evolution() -> None:
             if capture_index < captures - 1:
                 advance_biome_spread(world, rng, iterations=iters_per_frame)
 
-        qframes = _quantize_frames(frames)
-        qframes[0].save(
+        _save_gif(
+            frames,
             MEDIA / filename,
-            save_all=True,
-            append_images=qframes[1:],
-            duration=[480] * (len(qframes) - 1) + [1800],
-            loop=0,
-            optimize=True,
-            disposal=2,
+            duration=[480] * (len(frames) - 1) + [1800],
+            colors=255,
+            disposal=1,
         )
 
 
@@ -765,15 +902,12 @@ def build_hazard_containment_animation() -> None:
                 )
         frames.append(_card_grid(cards))
 
-    qframes = _quantize_frames(frames)
-    qframes[0].save(
+    _save_gif(
+        frames,
         MEDIA / "containment_lab.gif",
-        save_all=True,
-        append_images=qframes[1:],
-        duration=[540] * (len(qframes) - 1) + [1800],
-        loop=0,
-        optimize=True,
-        disposal=2,
+        duration=[540] * (len(frames) - 1) + [1800],
+        colors=255,
+        disposal=1,
     )
 
 
@@ -1126,8 +1260,17 @@ def build_depth_descent() -> None:
 
     viewport_h = 260
     max_top = full_strip.height - viewport_h
-    down = [round(max_top * (0.5 - 0.5 * math.cos(math.pi * step / 25))) for step in range(26)]
-    positions = [down[0]] * 3 + down + [down[-1]] * 5 + list(reversed(down[1:-1]))
+    # Strictly unique consecutive stops; top/bottom pauses use frame duration (no dupes).
+    raw_down = [round(max_top * (0.5 - 0.5 * math.cos(math.pi * step / 21))) for step in range(22)]
+    down: list[int] = []
+    for pos in raw_down:
+        if not down or pos != down[-1]:
+            down.append(pos)
+    positions = down + list(reversed(down[1:-1]))
+    bottom_idx = len(down) - 1
+    durations = [180] * len(positions)
+    durations[0] = 760
+    durations[bottom_idx] = 1150
     frames: list[Image.Image] = []
 
     for top in positions:
@@ -1142,15 +1285,12 @@ def build_depth_descent() -> None:
             )
         )
 
-    qframes = _quantize_frames(frames)
-    qframes[0].save(
+    _save_gif(
+        frames,
         MEDIA / "depth_descent.gif",
-        save_all=True,
-        append_images=qframes[1:],
-        duration=200,
-        loop=0,
-        optimize=True,
-        disposal=2,
+        duration=durations,
+        colors=255,
+        disposal=1,
     )
 
 
@@ -1196,8 +1336,8 @@ def build_spawn_heatmap() -> None:
     world = _with_media_meteorite(_large_reference_world())
     scores = _spawn_heat_scores(world)
     pooled = _max_pool(scores, 3)
-    # Gamma lift keeps moderate underground cavern floor opportunity visually legible.
-    display = np.where(pooled > 0, np.power(pooled, 0.65), 0.0)
+    # Gamma lift + bright viridis floor keeps cavern, Dungeon, Temple & Underworld floors legible.
+    display = np.where(pooled > 0, 0.16 + 0.84 * np.power(pooled, 0.58), 0.0)
     heat = Image.fromarray(_viridis(display), mode="RGB").resize(
         (1400, 400),
         Image.Resampling.NEAREST,
@@ -1210,7 +1350,7 @@ def build_spawn_heatmap() -> None:
         material_texture=False,
         desaturate_base=True,
     ).resize((1400, 400), Image.Resampling.NEAREST)
-    alpha_arr = np.where(display > 0, np.clip(0.55 + display * 0.42, 0.55, 0.96), 0.0)
+    alpha_arr = np.where(pooled > 0, np.clip(0.68 + display * 0.30, 0.68, 0.98), 0.0)
     alpha = Image.fromarray((alpha_arr * 255).astype(np.uint8)).resize(
         (1400, 400),
         Image.Resampling.NEAREST,
