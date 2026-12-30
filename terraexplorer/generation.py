@@ -1285,11 +1285,23 @@ def advance_biome_spread(
 def lakes(world: GeneratedWorld, rng: np.random.Generator) -> None:
     count = int(_pick(world, 3, 18))
     coast = int(_pick(world, 25, 400))
+    lake_carvable = (
+        *_CARVABLE,
+        Tile.SAND,
+        Tile.COPPER,
+        Tile.TIN,
+        Tile.IRON,
+        Tile.LEAD,
+        Tile.SILVER,
+        Tile.TUNGSTEN,
+        Tile.GOLD,
+        Tile.PLATINUM,
+    )
     for _ in range(count):
         x = int(rng.integers(coast, world.config.width - coast))
         y = int(world.surface[x] + _pick(world, 4, 15))
         rx, ry = tuple(_pick(world, (6, 3), (28, 10)))
-        stamp_ellipse(world.tiles, x, y, int(rx), int(ry), Tile.AIR, _CARVABLE)
+        stamp_ellipse(world.tiles, x, y, int(rx), int(ry), Tile.AIR, lake_carvable)
         y0, y1 = y, min(world.shape[0], y + int(ry) + 1)
         x0, x1 = max(0, x - int(rx)), min(world.shape[1], x + int(rx) + 1)
         air = world.tiles[y0:y1, x0:x1] == Tile.AIR

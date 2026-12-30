@@ -215,12 +215,16 @@ without changing the core 107-pass generator.
 
 > A biome is not a color. It is terrain with a history.
 
-Small worlds use drifting Snow boundaries, overlapping Jungle mud runners,
-clustered Underground Desert cavities, and connected evil scars. Several minor
-biomes remain simplified patches. The atlas uses ten fixed seeds and selects a
-crop within each world by a presentation objective. For candidate crop (C), visible-state
-mask (V), target mask (M), area (A), and target center (c_M), the optimizer
-maximizes
+Small worlds pair source-backed macro biomes — drifting Snow boundaries,
+overlapping Jungle mud runners, wind-sculpted Dunes over clustered Underground
+Desert cavities, connected Evil scars, terraced Glowing Mushroom caverns,
+the outer Jungle-side Aether, and an undulating Underworld — with jagged
+`TileRunner` ore and rock/dirt/clay/silt/slush veining, cavern Moss Caves,
+biome-distinct flora, and original procedural `4 x 4` sub-tile pixel art with
+cave ambient occlusion. The atlas uses twelve fixed seeds and selects a wide
+cross-section within each world by a presentation objective. For candidate crop
+(C), visible-state mask (V), target mask (M), area (A), and target center
+(c_M), the optimizer maximizes
 
 $$
 J(C)=\frac{|C\cap M|}{\max(1,|C\cap V|)}
@@ -233,28 +237,34 @@ caves remain part of the crop rather than being painted into it.
 
 ```python
 left, top, score, count = _best_subject_crop(
-    world, subject_mask, center, 96, 64, surface_aligned=True
+    world, subject_mask, center, 180, 115, surface_aligned=True
 )
 # Seed is fixed before generation; only the crop is optimized.
 ```
 
-![Ten biome studies from fixed Small-world seeds](docs/media/biome_atlas.png)
+![Twelve biome studies from fixed Small-world seeds](docs/media/biome_atlas.png)
 
-Every panel represents the same `96 x 64` native tiles at a crisp four-pixel
-scale. The seeds are printed in the figure and recorded here:
+Every panel frames a wide `180 x 115` native-tile cross-section rendered at
+three pixels per tile so both surface silhouettes (Forest oaks, conical Boreal
+pines, multi-arm Desert cacti, tall Mahogany with vines, Ebonwood and Shadewood
+canopies) and underground geology (jagged ore seams, clay and slush pockets,
+icicles, sandstone ruins, glowing moss, and lava towers) stay visible together:
 
 | Biome | Seed | Biome | Seed |
 |---|---|---|---|
 | Forest | `Violet Scar` | Snow | `Salt Cathedral` |
 | Desert | `World Below` | Jungle | `Red Descent` |
 | Corruption | `Glass Horizon` | Crimson | `Cinder Archive` |
-| Glowing Mushroom | `Emerald Hunger` | Meteorite | `Iron Orchard` |
-| Underground Ocean | `Ash Compass` | Spider Nest | `Deep Lantern` |
+| Glowing Mushroom | `Emerald Hunger` | Aether | `Ash Compass` |
+| Meteorite | `Iron Orchard` | Underground Ocean | `Ash Compass` |
+| Spider Nest | `Deep Lantern` | Underworld | `The Long Way Down` |
 
-Corruption is selected around its branching chasms and Crimson around its
-linked chambers. The four additional panels expose Mushroom walls and grass, a
-media-only Meteorite crater, the water-filled Dungeon-side Ocean tunnel, and a
-Cobweb-filled Spider pocket. The exact optimizer output is also tracked in
+Corruption frames its branching chasms and Crimson its linked deep chambers.
+The underground showcase adds terraced Glowing Mushroom caverns with Giant
+Mushrooms, the arched Aether cavern with its Shimmer pool and Gem Trees, a
+visualization-only `WorldGen.meteor` crater, the Dungeon-side Underground Ocean
+tunnel, a silk-draped Spider Nest, and an Underworld tower rising above molten
+lava. The exact seed registry is tracked in
 [`docs/media/biome_seeds.json`](docs/media/biome_seeds.json).
 
 ## Hazard Containment Strategies

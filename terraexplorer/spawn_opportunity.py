@@ -36,6 +36,14 @@ PASSABLE = (
     Tile.CORRUPT_THORNS,
     Tile.CRIMSON_THORNS,
     Tile.GIANT_MUSHROOM,
+    Tile.ICICLE,
+    Tile.BOREAL_TREE,
+    Tile.PALM_TREE,
+    Tile.MAHOGANY_TREE,
+    Tile.EBONWOOD_TREE,
+    Tile.SHADEWOOD_TREE,
+    Tile.PEARLWOOD_TREE,
+    Tile.TORCH,
 )
 
 

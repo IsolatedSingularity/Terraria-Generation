@@ -101,6 +101,26 @@ class Tile(IntEnum):
     SPIKE = 85
     WOOD = 86
     GIANT_MUSHROOM = 87
+    SLUSH = 88
+    MOSS_GREEN = 89
+    MOSS_BLUE = 90
+    MOSS_RED = 91
+    MOSS_PURPLE = 92
+    MOSS_GLOW = 93
+    ICICLE = 94
+    BOREAL_TREE = 95
+    BOREAL_LEAF = 96
+    PALM_TREE = 97
+    PALM_LEAF = 98
+    MAHOGANY_TREE = 99
+    MAHOGANY_LEAF = 100
+    EBONWOOD_TREE = 101
+    EBONWOOD_LEAF = 102
+    SHADEWOOD_TREE = 103
+    SHADEWOOD_LEAF = 104
+    PEARLWOOD_TREE = 105
+    PEARLWOOD_LEAF = 106
+    TORCH = 107
 
 
 class Wall(IntEnum):
@@ -243,6 +263,26 @@ TILE_STYLES: dict[Tile, TileStyle] = {
     Tile.SPIKE: TileStyle("Dungeon spike", "#9aa5b5", "metal"),
     Tile.WOOD: TileStyle("Wood", "#8b603b", "wood"),
     Tile.GIANT_MUSHROOM: TileStyle("Giant glowing mushroom", "#5670eb", "plant"),
+    Tile.SLUSH: TileStyle("Slush", "#7a9fb8", "sand"),
+    Tile.MOSS_GREEN: TileStyle("Green moss stone", "#4e9e68", "moss"),
+    Tile.MOSS_BLUE: TileStyle("Blue moss stone", "#4a8ec2", "moss"),
+    Tile.MOSS_RED: TileStyle("Red moss stone", "#b85060", "moss"),
+    Tile.MOSS_PURPLE: TileStyle("Purple moss stone", "#8b5ac2", "moss"),
+    Tile.MOSS_GLOW: TileStyle("Glowing neon moss", "#52e6c8", "crystal"),
+    Tile.ICICLE: TileStyle("Icicle", "#aee8f5", "ice"),
+    Tile.BOREAL_TREE: TileStyle("Boreal wood", "#6e5645", "wood"),
+    Tile.BOREAL_LEAF: TileStyle("Boreal foliage", "#427368", "leaf"),
+    Tile.PALM_TREE: TileStyle("Palm wood", "#a87e48", "wood"),
+    Tile.PALM_LEAF: TileStyle("Palm frond", "#64a145", "leaf"),
+    Tile.MAHOGANY_TREE: TileStyle("Rich mahogany", "#855246", "wood"),
+    Tile.MAHOGANY_LEAF: TileStyle("Jungle canopy", "#308a44", "leaf"),
+    Tile.EBONWOOD_TREE: TileStyle("Ebonwood", "#5e5370", "wood"),
+    Tile.EBONWOOD_LEAF: TileStyle("Corrupt canopy", "#734a96", "leaf"),
+    Tile.SHADEWOOD_TREE: TileStyle("Shadewood", "#6b434d", "wood"),
+    Tile.SHADEWOOD_LEAF: TileStyle("Crimson canopy", "#b53b4a", "leaf"),
+    Tile.PEARLWOOD_TREE: TileStyle("Pearlwood", "#baa289", "wood"),
+    Tile.PEARLWOOD_LEAF: TileStyle("Hallow canopy", "#72d4cc", "leaf"),
+    Tile.TORCH: TileStyle("Torch", "#ffd166", "symbol"),
 }
 
 WALL_COLORS: dict[Wall, str] = {
@@ -313,6 +353,11 @@ DUNGEON_WALLS: tuple[Wall, ...] = (
 INFECTED_TILE_MAP: dict[Biome, dict[Tile, Tile]] = {
     Biome.CORRUPTION: {
         Tile.STONE: Tile.EBONSTONE,
+        Tile.MOSS_GREEN: Tile.EBONSTONE,
+        Tile.MOSS_BLUE: Tile.EBONSTONE,
+        Tile.MOSS_RED: Tile.EBONSTONE,
+        Tile.MOSS_PURPLE: Tile.EBONSTONE,
+        Tile.MOSS_GLOW: Tile.EBONSTONE,
         Tile.GRASS: Tile.CORRUPT_GRASS,
         Tile.SAND: Tile.EBONSAND,
         Tile.HARDENED_SAND: Tile.CORRUPT_HARDENED_SAND,
@@ -322,6 +367,11 @@ INFECTED_TILE_MAP: dict[Biome, dict[Tile, Tile]] = {
     },
     Biome.CRIMSON: {
         Tile.STONE: Tile.CRIMSTONE,
+        Tile.MOSS_GREEN: Tile.CRIMSTONE,
+        Tile.MOSS_BLUE: Tile.CRIMSTONE,
+        Tile.MOSS_RED: Tile.CRIMSTONE,
+        Tile.MOSS_PURPLE: Tile.CRIMSTONE,
+        Tile.MOSS_GLOW: Tile.CRIMSTONE,
         Tile.GRASS: Tile.CRIMSON_GRASS,
         Tile.SAND: Tile.CRIMSAND,
         Tile.HARDENED_SAND: Tile.CRIMSON_HARDENED_SAND,
@@ -331,6 +381,11 @@ INFECTED_TILE_MAP: dict[Biome, dict[Tile, Tile]] = {
     },
     Biome.HALLOW: {
         Tile.STONE: Tile.PEARLSTONE,
+        Tile.MOSS_GREEN: Tile.PEARLSTONE,
+        Tile.MOSS_BLUE: Tile.PEARLSTONE,
+        Tile.MOSS_RED: Tile.PEARLSTONE,
+        Tile.MOSS_PURPLE: Tile.PEARLSTONE,
+        Tile.MOSS_GLOW: Tile.PEARLSTONE,
         Tile.GRASS: Tile.HALLOW_GRASS,
         Tile.SAND: Tile.PEARLSAND,
         Tile.HARDENED_SAND: Tile.HALLOW_HARDENED_SAND,

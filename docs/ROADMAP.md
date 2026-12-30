@@ -87,6 +87,36 @@ This roadmap converts TerraExplorer from an educational approximation with proto
 
 ---
 
+## Phase 2.5 — Geological Micro-Fidelity, Procedural Pixel Art & Wide Biome Atlas ✅
+
+**Status:** Completed and verified before Phase 3 GUI overhaul.
+
+**Goal:** Eliminate flat single-color Dirt/Stone rendering, spherical ore approximations, and overly tight biome crops by porting Terraria 1.4.5.7's `TileRunner` veining, cavern Moss Caves, biome-distinct flora/micro-details, and original sprite-free `4 x 4` sub-tile pixel art with cave ambient occlusion.
+
+### Deliverables
+- [x] **Expanded natural-detail tile registry (`terraexplorer/tiles.py`, `spawn_opportunity.py`):**
+  - Added `SLUSH`, regional cavern moss (`MOSS_GREEN/BLUE/RED/PURPLE`, mapped into `INFECTED_TILE_MAP`), `MOSS_GLOW`, `ICICLE`, biome-distinct wood/foliage (`BOREAL`, `PALM`, `MAHOGANY`, `EBONWOOD`, `SHADEWOOD`, `PEARLWOOD`), and `TORCH`.
+- [x] **1.4.5.7 `TileRunner` geological deposits & Moss Caves (`terraexplorer/source_generation.py`, 36 Small handlers):**
+  - Replaced spherical ellipse deposits with jagged L1-jittered `TileRunner` veins and fast vectorized micro-pockets across `sand_patches`, `rocks_in_dirt`, `dirt_in_rocks`, `clay`, `silt`, `slush`, `shinies` (`OresAndShinies`), `gems`, and Underworld `HELLSTONE`.
+  - Ported `MossAndMossCaves` (`moss`): three horizontal cavern moss color zones clinging to air-exposed Stone plus two glowing Neon Moss Caves avoiding center spawn and major biomes.
+  - Updated `lakes` to carve natural ores cleanly without floating ore artifacts in ponds.
+- [x] **Biome-distinct flora, icicles & underground structure polish (`terraexplorer/source_generation.py`):**
+  - Upgraded `planting_trees` and `coastal_plants` for conical Boreal pines, umbrella Rich Mahogany with hanging vines, curved coastal Palms, gnarled Ebonwood, bulbous Shadewood, teardrop Pearlwood, Floating Island oaks, and multi-arm Desert Saguaro cacti.
+  - Added hanging 1–3 tile Ice Biome `ICICLE` spears + cavern `STALACTITE`s (`stalactites`), biome-matched Underground Cabins (`buried_chests`) with platforms, cobwebs, chests, and `TORCH` lights, plus warm interior torches in Dungeon, Jungle Temple, and Ruined Houses and faceted diamond Gem Trees in the Aether.
+- [x] **Original procedural `4 x 4` sub-tile pixel art & cave AO (`terraexplorer/render.py`):**
+  - Vectorized 4-variant `4 x 4` patterns for earth/pebbles, fractured stone strata, running-bond brick mortar, gleaming ore nuggets, crystalline gems, grass turf overhangs, wind-rippled sand, diagonal ice facets, wood bark/planks, dappled foliage, honeycomb hive, and transparent sub-pixel silhouettes (cobwebs, vines, torches, icicles, platforms).
+  - Added 4-ring morphological **Cave Ambient Occlusion**, 4-neighbor directional bevels, depth-aware sky/cavern/Underworld backgrounds, and soft emissive glow halos around torches, lava, shimmer, glowing mushrooms, and neon moss.
+- [x] **Wide 12-panel Biome Atlas & full README visual refresh (`scripts/generate_media.py`, `scripts/media_views.py`):**
+  - Expanded `docs/media/biome_atlas.png` from 10 cramped `96 x 64` crops to **12 panoramic `180 x 115` cross-sections at 3px/tile** adding **Aether** and **Underworld** panels.
+  - Regenerated and visually inspected all 9 README PNGs/GIFs with procedural pixel art & cave AO active.
+
+### Phase 2.5 Testing & QA Gate
+- Dedicated unit tests for `SLUSH` Snow-biome containment, regional & glowing Moss Caves, biome flora/icicles/cabins, sub-tile pixel variance inside uniform tiles, and Cave AO luminance gradient (`tests/test_source_generation.py`, `tests/test_render.py`).
+- Oracle & held-out seed validation across seeds `1, 2, 314159265` + `17, 99, 1337, 424242`: overall depth-band MAE **3.14 pp**, Underworld MAE **3.94 pp**, zero structure overlaps, clear spawn on every seed.
+- `ruff format --check`, `ruff check`, `mypy terraexplorer`, and full `pytest --cov=terraexplorer` green.
+
+---
+
 ## Phase 3 — TerraExplorer Desktop Studio Overhaul (PySide6 / Qt)
 
 **Goal:** Rebuild TerraExplorer's GUI into a crisp, high-craft scientific world-exploration studio designed around a 3.5:1 panoramic Terraria world with zero wasted void space.

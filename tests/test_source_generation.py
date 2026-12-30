@@ -100,6 +100,7 @@ def test_small_major_structures_connected_bounded_and_dry(seed):
                 Tile.TRAP,
                 Tile.ALTAR,
                 Tile.SPIKE,
+                Tile.TORCH,
             ),
         )
         groups = components(traversable)
@@ -210,3 +211,40 @@ def test_ocean_sky_dunes_aether_dungeon_and_meteorite_invariants():
     assert 30 <= meteor.width <= 60
     assert np.any(world_copy.tiles == Tile.METEORITE)
     assert np.any(np.isin(world.tiles, CORRUPTION_TILES + CRIMSON_TILES))
+
+
+def test_geological_deposits_moss_caves_biome_flora_and_cabins():
+    world = small(1)
+    # 1. Slush veins embedded strictly inside the Snow biome.
+    slush_mask = world.tiles == Tile.SLUSH
+    assert np.count_nonzero(slush_mask) > 200
+    assert np.all(world.biomes[slush_mask] == Biome.SNOW)
+
+    # 2. Regional cavern moss + glowing Neon Moss Caves.
+    moss_mask = np.isin(
+        world.tiles,
+        (Tile.MOSS_GREEN, Tile.MOSS_BLUE, Tile.MOSS_RED, Tile.MOSS_PURPLE),
+    )
+    assert np.count_nonzero(moss_mask) > 100
+    assert np.count_nonzero(world.tiles == Tile.MOSS_GLOW) > 40
+    assert world.metadata.get("moss_cave_count", 0) >= 1
+
+    # 3. Biome-distinct trees, multi-arm cacti, icicles, stalactites, and torches.
+    for tile in (
+        Tile.BOREAL_TREE,
+        Tile.BOREAL_LEAF,
+        Tile.MAHOGANY_TREE,
+        Tile.MAHOGANY_LEAF,
+        Tile.PALM_TREE,
+        Tile.PALM_LEAF,
+        Tile.CACTUS,
+        Tile.ICICLE,
+        Tile.STALACTITE,
+        Tile.TORCH,
+    ):
+        assert np.any(world.tiles == tile), f"Expected {tile.name} in Small world"
+
+    # 4. Biome-matched underground cabins and clear world spawn.
+    assert world.metadata.get("underground_cabin_count", 0) >= 10
+    sx, sy = int(world.metadata["spawn_x"]), int(world.metadata["spawn_y"])
+    assert world.tiles[sy, sx] == Tile.AIR

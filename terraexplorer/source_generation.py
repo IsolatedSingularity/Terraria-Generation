@@ -38,17 +38,41 @@ for _t in (
     Tile.ICE,
     Tile.CLAY,
     Tile.SILT,
+    Tile.SLUSH,
     Tile.HARDENED_SAND,
     Tile.SANDSTONE,
     Tile.JUNGLE_GRASS,
     Tile.MUSHROOM_GRASS,
     Tile.SAND,
+    Tile.MOSS_GREEN,
+    Tile.MOSS_BLUE,
+    Tile.MOSS_RED,
+    Tile.MOSS_PURPLE,
+    Tile.MOSS_GLOW,
 ):
     _CARVABLE_SMALL[int(_t)] = True
 
 _RUNNER_HOSTS = np.zeros(256, dtype=bool)
 for _t in (Tile.DIRT, Tile.STONE, Tile.CLAY, Tile.SILT):
     _RUNNER_HOSTS[int(_t)] = True
+
+
+def _host_lut(*tiles: Tile) -> np.ndarray:
+    lut = np.zeros(256, dtype=bool)
+    for tile in tiles:
+        lut[int(tile)] = True
+    return lut
+
+
+_DIRT_HOST = _host_lut(Tile.DIRT)
+_STONE_HOST = _host_lut(Tile.STONE)
+_DIRT_STONE_HOST = _host_lut(Tile.DIRT, Tile.STONE)
+_SNOW_ICE_HOST = _host_lut(Tile.SNOW, Tile.ICE)
+_ASH_HOST = _host_lut(Tile.ASH)
+_SHALLOW_ORE_HOST = _host_lut(Tile.DIRT, Tile.STONE, Tile.MUD, Tile.SNOW, Tile.ICE, Tile.CLAY)
+_DEEP_ORE_HOST = _host_lut(Tile.STONE, Tile.MUD, Tile.ICE, Tile.DIRT)
+_GEM_HOST = _host_lut(Tile.STONE, Tile.ICE)
+_MOSS_VARIANTS = (Tile.MOSS_GREEN, Tile.MOSS_BLUE, Tile.MOSS_RED, Tile.MOSS_PURPLE)
 
 
 def _conversion_lut(biome: Biome) -> np.ndarray:
@@ -362,6 +386,448 @@ def runner(world, rng, x, y, strength, steps, wet=False):
         y += vy
         vx = max(-1.0, min(1.0, vx + float(dv[step, 0])))
         vy = max(-1.0, min(1.0, vy + float(dv[step, 1])))
+
+
+def _deposit_runner(
+    world,
+    rng,
+    x: float,
+    y: float,
+    strength: float,
+    steps: int,
+    tile: Tile,
+    host_lut: np.ndarray,
+    *,
+    biome_filter: Biome | None = None,
+    avoid_wall: Wall | None = None,
+) -> None:
+    """Terraria 1.4.5.7 TileRunner solid deposit: jagged L1 diamond + tapering velocity drift."""
+    h, w = world.shape
+    tiles = world.tiles
+    biomes = world.biomes
+    walls = world.walls
+    px, py = float(x), float(y)
+    vx = float(rng.integers(-10, 11)) * 0.1
+    vy = float(rng.integers(-10, 11)) * 0.1
+    speed = math.hypot(vx, vy)
+    if speed < 0.45:
+        angle = float(rng.uniform(0.0, math.tau))
+        vx, vy = math.cos(angle) * 0.72, math.sin(angle) * 0.72
+    inv_steps = 1.0 / max(1, steps)
+    dv = rng.integers(-10, 11, size=(steps, 2)) * 0.06
+    tile_val = int(tile)
+    for step in range(steps):
+        radius = strength * (1.0 - step * inv_steps) * 0.5
+        if radius < 0.45:
+            break
+        r_pad = int(radius) + 1
+        x0 = max(1, int(px) - r_pad)
+        x1 = min(w - 1, int(px) + r_pad + 1)
+        y0 = max(1, int(py) - r_pad)
+        y1 = min(h - 1, int(py) + r_pad + 1)
+        if x0 < x1 and y0 < y1:
+            patch = tiles[y0:y1, x0:x1]
+            yy, xx = np.ogrid[y0:y1, x0:x1]
+            jitter = 0.74 + rng.random(patch.shape) * 0.52
+            selected = (np.abs(xx - px) + np.abs(yy - py) < radius * jitter) & host_lut[patch]
+            if biome_filter is not None:
+                selected &= biomes[y0:y1, x0:x1] == biome_filter
+            if avoid_wall is not None:
+                selected &= walls[y0:y1, x0:x1] != avoid_wall
+            if np.any(selected):
+                patch[selected] = tile_val
+        px += vx
+        py += vy
+        vx = max(-1.0, min(1.0, vx + float(dv[step, 0])))
+        vy = max(-1.0, min(1.0, vy + float(dv[step, 1])))
+
+
+def _scatter_micro_pockets(
+    world,
+    rng,
+    y0: int,
+    y1: int,
+    x0: int,
+    x1: int,
+    host_tile: Tile,
+    target_tile: Tile,
+    seed_prob: float,
+    growth_steps: int = 3,
+    *,
+    biome_filter: Biome | None = None,
+    avoid_wall: Wall | None = None,
+) -> None:
+    """Fast vectorized jagged lenticular micro-pockets matching high-count TileRunner speckles."""
+    h, w = world.shape
+    y0, y1 = max(1, y0), min(h - 1, y1)
+    x0, x1 = max(1, x0), min(w - 1, x1)
+    if y1 <= y0 + 2 or x1 <= x0 + 2:
+        return
+    region = world.tiles[y0:y1, x0:x1]
+    eligible = region == host_tile
+    if biome_filter is not None:
+        eligible &= world.biomes[y0:y1, x0:x1] == biome_filter
+    if avoid_wall is not None:
+        eligible &= world.walls[y0:y1, x0:x1] != avoid_wall
+    if not np.any(eligible):
+        return
+    pocket = eligible & (rng.random(eligible.shape) < seed_prob)
+    for _ in range(growth_steps):
+        grow = np.zeros_like(pocket)
+        grow[:, 1:] |= pocket[:, :-1] & (rng.random((y1 - y0, x1 - x0 - 1)) < 0.56)
+        grow[:, :-1] |= pocket[:, 1:] & (rng.random((y1 - y0, x1 - x0 - 1)) < 0.56)
+        grow[1:, :] |= pocket[:-1, :] & (rng.random((y1 - y0 - 1, x1 - x0)) < 0.34)
+        grow[:-1, :] |= pocket[1:, :] & (rng.random((y1 - y0 - 1, x1 - x0)) < 0.34)
+        pocket |= grow & eligible
+    region[pocket] = int(target_tile)
+
+
+def sand_patches(world, rng):
+    """Jagged TileRunner sand pockets in upper dirt/stone (WorldGen.cs SandPatches)."""
+    h, w = world.shape
+    y_lo = max(20, world.metadata["surface_low"])
+    y_hi = min(h - 220, world.layers.rock_layer + 25)
+    for _ in range(160):
+        _deposit_runner(
+            world,
+            rng,
+            int(rng.integers(340, w - 340)),
+            int(rng.integers(y_lo, max(y_lo + 1, y_hi))),
+            int(rng.integers(5, 13)),
+            int(rng.integers(6, 25)),
+            Tile.SAND,
+            _DIRT_STONE_HOST,
+        )
+
+
+def rocks_in_dirt(world, rng):
+    """RocksInDirt (WorldGen.cs:12347-12376): surface outcrops, seams, and micro-pockets."""
+    h, w = world.shape
+    y_low = max(15, world.metadata["surface_low"])
+    y_high = min(h - 220, world.metadata["surface_high"] + 35)
+    y_rock = min(h - 210, world.layers.rock_layer + 25)
+    # Surface/shallow rocky outcrops.
+    for _ in range(300):
+        _deposit_runner(
+            world,
+            rng,
+            int(rng.integers(20, w - 20)),
+            int(rng.integers(y_low, max(y_low + 1, y_high))),
+            int(rng.integers(5, 15)),
+            int(rng.integers(7, 34)),
+            Tile.STONE,
+            _DIRT_HOST,
+        )
+    # Mid-band jagged stone veins.
+    for _ in range(650):
+        _deposit_runner(
+            world,
+            rng,
+            int(rng.integers(20, w - 20)),
+            int(rng.integers(y_low, max(y_low + 1, y_rock))),
+            int(rng.integers(4, 10)),
+            int(rng.integers(5, 26)),
+            Tile.STONE,
+            _DIRT_HOST,
+        )
+    # Dense jagged stone speckles across the dirt stratum.
+    _scatter_micro_pockets(
+        world, rng, y_low, y_rock, 20, w - 20, Tile.DIRT, Tile.STONE, 0.0024, growth_steps=3
+    )
+
+
+def dirt_in_rocks(world, rng):
+    """DirtInRocks (WorldGen.cs:12377-12409): deep dirt veins and mottled pockets in Stone."""
+    h, w = world.shape
+    y_lo = max(20, world.metadata["surface_high"])
+    y_hi = min(h - 210, world.layers.underworld - 15)
+    for _ in range(750):
+        _deposit_runner(
+            world,
+            rng,
+            int(rng.integers(20, w - 20)),
+            int(rng.integers(y_lo, max(y_lo + 1, y_hi))),
+            int(rng.integers(4, 10)),
+            int(rng.integers(6, 30)),
+            Tile.DIRT,
+            _STONE_HOST,
+        )
+    _scatter_micro_pockets(
+        world, rng, y_lo, y_hi, 20, w - 20, Tile.STONE, Tile.DIRT, 0.0026, growth_steps=3
+    )
+
+
+def clay(world, rng):
+    """Clay (WorldGen.cs:12410-12445): meandering terracotta veins in shallow/mid Dirt."""
+    h, w = world.shape
+    y_lo = max(15, world.metadata["surface_low"])
+    y_hi = min(h - 220, world.layers.rock_layer + 10)
+    for _ in range(230):
+        _deposit_runner(
+            world,
+            rng,
+            int(rng.integers(120, w - 120)),
+            int(rng.integers(y_lo, max(y_lo + 1, y_hi))),
+            int(rng.integers(5, 13)),
+            int(rng.integers(8, 34)),
+            Tile.CLAY,
+            _DIRT_HOST,
+        )
+    _scatter_micro_pockets(
+        world,
+        rng,
+        y_lo,
+        min(y_hi, world.layers.world_surface + 85),
+        120,
+        w - 120,
+        Tile.DIRT,
+        Tile.CLAY,
+        0.00045,
+        growth_steps=3,
+    )
+
+
+def silt(world, rng):
+    """Silt (WorldGen.cs:13659-13699): Cavern silt seams & pockets avoiding Sandstone Desert."""
+    h, w = world.shape
+    y_lo = world.layers.rock_layer
+    y_hi = world.layers.underworld - 20
+    for _ in range(260):
+        _deposit_runner(
+            world,
+            rng,
+            int(rng.integers(40, w - 40)),
+            int(rng.integers(y_lo, max(y_lo + 1, y_hi))),
+            int(rng.integers(5, 12)),
+            int(rng.integers(10, 34)),
+            Tile.SILT,
+            _DIRT_STONE_HOST,
+            avoid_wall=Wall.SANDSTONE,
+        )
+    _scatter_micro_pockets(
+        world,
+        rng,
+        y_lo,
+        y_hi,
+        40,
+        w - 40,
+        Tile.STONE,
+        Tile.SILT,
+        0.0005,
+        growth_steps=2,
+        avoid_wall=Wall.SANDSTONE,
+    )
+
+
+def shinies(world, rng):
+    """OresAndShinies (WorldGen.cs:13700-13815): stratified jagged TileRunner ore veins."""
+    h, w = world.shape
+    selected = tuple(world.metadata["selected_ore_ids"])
+    y_surf_lo = max(20, world.metadata["surface_low"])
+    y_surf_hi = world.metadata["surface_high"]
+    y_rock = world.layers.rock_layer
+    y_hell = world.layers.underworld - 12
+    specs = (
+        (selected[0], 560, y_surf_lo, y_hell, (3, 7), (4, 10), _SHALLOW_ORE_HOST),
+        (selected[1], 500, y_surf_hi, y_hell, (3, 7), (4, 10), _SHALLOW_ORE_HOST),
+        (selected[2], 420, max(y_surf_hi, y_rock - 30), y_hell, (3, 8), (4, 10), _DEEP_ORE_HOST),
+        (selected[3], 340, min(y_hell - 20, y_rock + 20), y_hell, (4, 8), (5, 11), _DEEP_ORE_HOST),
+    )
+    for tile, count, y0, y1, s_rng, st_rng, host_lut in specs:
+        for _ in range(count):
+            _deposit_runner(
+                world,
+                rng,
+                int(rng.integers(20, w - 20)),
+                int(rng.integers(y0, max(y0 + 1, y1))),
+                int(rng.integers(*s_rng)),
+                int(rng.integers(*st_rng)),
+                tile,
+                host_lut,
+            )
+
+
+def slush(world, rng):
+    """Slush veins embedded inside Snow/Ice underground caverns."""
+    h, w = world.shape
+    center = int(world.metadata["snow_x"])
+    x0 = max(320, center - 360)
+    x1 = min(w - 320, center + 360)
+    y0 = max(20, world.layers.world_surface - 15)
+    y1 = min(h - 210, world.metadata.get("lava_line", h - 260) - 100)
+    if y1 <= y0 + 10 or x1 <= x0 + 20:
+        return
+    for _ in range(260):
+        _deposit_runner(
+            world,
+            rng,
+            int(rng.integers(x0, x1)),
+            int(rng.integers(y0, y1)),
+            int(rng.integers(5, 13)),
+            int(rng.integers(8, 30)),
+            Tile.SLUSH,
+            _SNOW_ICE_HOST,
+            biome_filter=Biome.SNOW,
+        )
+    _scatter_micro_pockets(
+        world,
+        rng,
+        y0,
+        y1,
+        x0,
+        x1,
+        Tile.SNOW,
+        Tile.SLUSH,
+        0.0014,
+        growth_steps=3,
+        biome_filter=Biome.SNOW,
+    )
+    _scatter_micro_pockets(
+        world,
+        rng,
+        y0,
+        y1,
+        x0,
+        x1,
+        Tile.ICE,
+        Tile.SLUSH,
+        0.0014,
+        growth_steps=3,
+        biome_filter=Biome.SNOW,
+    )
+
+
+def gems(world, rng):
+    """Compact crystalline TileRunner gem clusters in Stone and Ice."""
+    h, w = world.shape
+    y0 = max(40, world.layers.rock_layer - 20)
+    y1 = min(h - 210, world.layers.underworld - 18)
+    for _ in range(240):
+        _deposit_runner(
+            world,
+            rng,
+            int(rng.integers(40, w - 40)),
+            int(rng.integers(y0, max(y0 + 1, y1))),
+            int(rng.integers(2, 6)),
+            int(rng.integers(2, 6)),
+            Tile.GEM,
+            _GEM_HOST,
+        )
+
+
+def moss(world, rng):
+    """MossAndMossCaves (WorldGen.cs:18090-18190): regional cavern moss + 2 glowing Moss Caves."""
+    h, w = world.shape
+    y0 = world.layers.world_surface + 20
+    y1 = world.layers.underworld - 25
+    if y1 <= y0 + 20:
+        return
+
+    # 1. Three horizontal regional moss color zones on exposed cavern Stone walls.
+    chosen_moss = [
+        _MOSS_VARIANTS[int(idx)] for idx in rng.choice(len(_MOSS_VARIANTS), size=3, replace=False)
+    ]
+    sub_tiles = world.tiles[y0:y1, :]
+    sub_biomes = world.biomes[y0:y1, :]
+    air = sub_tiles == Tile.AIR
+    adj1 = (
+        np.roll(air, 1, axis=0)
+        | np.roll(air, -1, axis=0)
+        | np.roll(air, 1, axis=1)
+        | np.roll(air, -1, axis=1)
+    )
+    adj2 = (
+        adj1
+        | np.roll(adj1, 1, axis=0)
+        | np.roll(adj1, -1, axis=0)
+        | np.roll(adj1, 1, axis=1)
+        | np.roll(adj1, -1, axis=1)
+    )
+    exposed_stone = (sub_tiles == Tile.STONE) & adj2 & (sub_biomes == Biome.FOREST)
+    band_edges = (340, w // 3, (2 * w) // 3, w - 340)
+    for band_idx, moss_tile in enumerate(chosen_moss):
+        bx0, bx1 = band_edges[band_idx], band_edges[band_idx + 1]
+        for _ in range(55):
+            cx = int(rng.integers(bx0 + 20, max(bx0 + 21, bx1 - 20)))
+            cy = int(rng.integers(20, max(21, (y1 - y0) - 20)))
+            rx = int(rng.integers(14, 28))
+            ry = int(rng.integers(9, 18))
+            px0, px1 = max(2, cx - rx), min(w - 2, cx + rx + 1)
+            py0, py1 = max(1, cy - ry), min(y1 - y0 - 1, cy + ry + 1)
+            yy, xx = np.ogrid[py0:py1, px0:px1]
+            patch_mask = ((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2 <= (
+                0.85 + rng.random((py1 - py0, px1 - px0)) * 0.30
+            )
+            apply = patch_mask & exposed_stone[py0:py1, px0:px1]
+            if np.any(apply):
+                sub_tiles[py0:py1, px0:px1][apply] = int(moss_tile)
+
+    # 2. Two Glowing Neon Moss Caves avoiding center 0.38W..0.62W and major structures.
+    glow_target = max(1, w // 2100)
+    placed = 0
+    center_lo, center_hi = round(w * 0.38), round(w * 0.62)
+    for _ in range(glow_target * 25):
+        if placed >= glow_target:
+            break
+        side_left = (placed % 2) == 0
+        cx = (
+            int(rng.integers(380, center_lo))
+            if side_left
+            else int(rng.integers(center_hi, w - 380))
+        )
+        cy = int(rng.integers(world.layers.rock_layer + 25, world.layers.underworld - 55))
+        if world.biomes[cy, cx] != Biome.FOREST:
+            continue
+        if not _can_place(world, cx - 34, cy - 22, 68, 44, padding=8):
+            continue
+        cavern = np.zeros((56, 76), dtype=bool)
+        ox, oy = cx - 38, cy - 28
+        if ox < 4 or oy < world.layers.world_surface + 15 or ox + 76 >= w - 4 or oy + 56 >= h - 210:
+            continue
+        px, py = 38.0, 28.0
+        for _ in range(int(rng.integers(3, 6))):
+            rx, ry = int(rng.integers(10, 18)), int(rng.integers(7, 13))
+            yy, xx = np.ogrid[:56, :76]
+            dist = ((xx - px) / rx) ** 2 + ((yy - py) / ry) ** 2
+            cavern |= dist + rng.random(dist.shape) * 0.22 <= 1.0
+            px = float(np.clip(px + rng.integers(-11, 12), 16, 60))
+            py = float(np.clip(py + rng.integers(-6, 7), 14, 42))
+        local = world.tiles[oy : oy + 56, ox : ox + 76]
+        can_carve = _CARVABLE_SMALL[local] | (local == Tile.AIR)
+        local[cavern & can_carve] = Tile.AIR
+        world.walls[oy : oy + 56, ox : ox + 76][cavern] = Wall.STONE
+        world.liquid_amount[oy : oy + 56, ox : ox + 76][cavern] = 0
+        world.liquid_kind[oy : oy + 56, ox : ox + 76][cavern] = Liquid.NONE
+        # Coat 2-tile rock crust around the newly carved cavern with glowing moss.
+        l_air = local == Tile.AIR
+        ring1 = (
+            np.roll(l_air, 1, axis=0)
+            | np.roll(l_air, -1, axis=0)
+            | np.roll(l_air, 1, axis=1)
+            | np.roll(l_air, -1, axis=1)
+        )
+        ring2 = (
+            ring1
+            | np.roll(ring1, 1, axis=0)
+            | np.roll(ring1, -1, axis=0)
+            | np.roll(ring1, 1, axis=1)
+            | np.roll(ring1, -1, axis=1)
+        )
+        rim = ring2 & ~l_air & np.isin(local, (Tile.STONE, Tile.DIRT, *_MOSS_VARIANTS))
+        local[rim] = Tile.MOSS_GLOW
+        ys, xs = np.nonzero(cavern | rim)
+        if len(xs):
+            _add_clipped_marker(
+                world,
+                "Moss cave",
+                ox + int(xs.min()),
+                oy + int(ys.min()),
+                int(xs.max() - xs.min() + 1),
+                int(ys.max() - ys.min() + 1),
+                "❖",
+            )
+            placed += 1
+    world.metadata["moss_cave_count"] = placed
 
 
 def small_holes(world, rng):
@@ -998,7 +1464,7 @@ def underworld(world, rng):
         island = dist < (0.85 + rng.random(dist.shape) * 0.25)
         world.tiles[y0:y1, x0:x1][island] = Tile.ASH
 
-    # Carve organic pockets inside Ash masses so lava pools weave through islands.
+    # Carve rugged irregular lava pockets inside Ash masses (never smooth ovals).
     for _ in range(110):
         px = int(rng.integers(20, w - 20))
         py = int(rng.integers(h - 90, h - 14))
@@ -1007,20 +1473,22 @@ def underworld(world, rng):
         x0, x1 = max(2, px - rx), min(w - 2, px + rx + 1)
         y0, y1 = max(uw_top + 20, py - ry), min(h - 4, py + ry + 1)
         ly, lx = np.ogrid[y0:y1, x0:x1]
-        pocket = ((lx - px) / rx) ** 2 + ((ly - py) / ry) ** 2 < 0.9
+        dist = ((lx - px) / rx) ** 2 + ((ly - py) / ry) ** 2
+        pocket = (dist + rng.random(dist.shape) * 0.36) < 0.96
         world.tiles[y0:y1, x0:x1][pocket & (world.tiles[y0:y1, x0:x1] == Tile.ASH)] = Tile.AIR
 
-    # 4. Discrete Hellstone ore veins inside Ash (not a flat floor stripe).
-    for _ in range(240):
-        hx = int(rng.integers(10, w - 10))
-        hy = int(rng.integers(h - 170, h - 6))
-        for _ in range(int(rng.integers(4, 10))):
-            patch = world.tiles[
-                max(uw_top, hy - 2) : min(h, hy + 3), max(0, hx - 3) : min(w, hx + 4)
-            ]
-            patch[patch == Tile.ASH] = Tile.HELLSTONE
-            hx = int(np.clip(hx + rng.integers(-3, 4), 4, w - 5))
-            hy = int(np.clip(hy + rng.integers(-2, 3), uw_top + 4, h - 4))
+    # 4. Discrete jagged TileRunner Hellstone ore veins inside Ash (not blocky squares).
+    for _ in range(280):
+        _deposit_runner(
+            world,
+            rng,
+            int(rng.integers(15, w - 15)),
+            int(rng.integers(h - 170, h - 6)),
+            int(rng.integers(4, 9)),
+            int(rng.integers(4, 11)),
+            Tile.HELLSTONE,
+            _ASH_HOST,
+        )
 
     # 5. Fill open lower basins with Lava.
     lava_air = (yy >= lava_line) & (world.tiles == Tile.AIR)
@@ -1068,6 +1536,15 @@ def underworld(world, rng):
             door_y = min(col_bot - 1, max(col_top + 4, col_bot - story_h // 2))
             world.tiles[max(col_top + 1, door_y - 3) : door_y, rx0] = Tile.AIR
             world.tiles[max(col_top + 1, door_y - 3) : door_y, rx0 + rw - 1] = Tile.AIR
+            # Warm torch sconce in dry upper stories.
+            torch_y = col_top + 2
+            torch_x = rx0 + rw // 2
+            if (
+                torch_y < lava_line - 2
+                and torch_y < col_bot - 1
+                and world.tiles[torch_y, torch_x] == Tile.AIR
+            ):
+                world.tiles[torch_y, torch_x] = Tile.TORCH
             # Ruined battlement crenellations on tower top.
             for bx in range(rx0 + 1, rx0 + rw - 1, 3):
                 world.tiles[max(uw_top + 1, col_top - 2) : col_top, bx : bx + 2] = brick
@@ -1294,7 +1771,7 @@ def dungeon(world, rng):
     world.tiles[max(1, ent_y - 10) : ent_y + 1, door_x0:door_x1] = Tile.AIR
     world.walls[max(1, ent_y - 10) : ent_y + 1, door_x0:door_x1] = Wall.NONE
 
-    # Add Dungeon platforms, cracked bricks, and floor spikes for visual authenticity.
+    # Add Dungeon platforms, torches, cracked bricks, and floor spikes for visual authenticity.
     for rx, ry, rr in room_centers:
         # Shelf platforms across large chambers.
         if rr >= 8:
@@ -1303,6 +1780,10 @@ def dungeon(world, rng):
             row_air = world.tiles[py, px0:px1] == Tile.AIR
             world.tiles[py, px0:px1][row_air] = Tile.PLATFORM
             world.tiles[py, max(px0, rx - 1) : min(px1, rx + 2)] = Tile.AIR
+        # Warm dungeon sconce torch mounted inside chamber.
+        ty = max(2, ry - max(2, rr // 2))
+        if world.tiles[ty, rx] == Tile.AIR:
+            world.tiles[ty, rx] = Tile.TORCH
         # Occasional cracked brick patches & corner spikes.
         if r(3) == 0:
             sy = min(h - 3, ry + rr)
@@ -1379,24 +1860,23 @@ def shimmer(world, rng):
     region_liq[shimmer_deep] = 255
     world.biomes[y0:y1, x0:x1][shell] = Biome.SHIMMER
 
-    # Hanging stone stalactites on variant 0 (WorldGen.cs:36195-36245).
-    if variant == 0:
-        for sx in range(cx - pool_r - 4, cx + pool_r + 5, int(rng.integers(10, 15))):
-            if not (x0 + 4 <= sx < x1 - 4):
-                continue
-            # Find ceiling above shimmer pool.
-            col_air = np.flatnonzero(world.tiles[y0:cy, sx] == Tile.AIR)
-            if not len(col_air):
-                continue
-            sy = y0 + int(col_air[0]) - 2
-            sw = int(rng.integers(4, 8))
-            sh = int(rng.integers(12, 22))
-            for step in range(sh):
-                if sy + step >= cy - 4 or sw <= 0:
-                    break
-                world.tiles[sy + step, max(x0, sx - sw) : min(x1, sx + sw + 1)] = Tile.STONE
-                if step % 3 == 2:
-                    sw -= 1
+    # Hanging stone stalactites above the shimmer pool (dramatic on variant 0, delicate on 1).
+    step_span = int(rng.integers(10, 15)) if variant == 0 else int(rng.integers(12, 17))
+    for sx in range(cx - pool_r - 6, cx + pool_r + 7, step_span):
+        if not (x0 + 4 <= sx < x1 - 4):
+            continue
+        col_air = np.flatnonzero(world.tiles[y0:cy, sx] == Tile.AIR)
+        if not len(col_air):
+            continue
+        sy = y0 + int(col_air[0]) - 2
+        sw = int(rng.integers(4, 8)) if variant == 0 else int(rng.integers(2, 5))
+        sh = int(rng.integers(12, 22)) if variant == 0 else int(rng.integers(6, 13))
+        for step in range(sh):
+            if sy + step >= cy - 4 or sw <= 0:
+                break
+            world.tiles[sy + step, max(x0, sx - sw) : min(x1, sx + sw + 1)] = Tile.STONE
+            if step % 3 == 2:
+                sw -= 1
 
     # Left and right Shimmer entry tunnels (ShimmerMakeBiomeOpening).
     for side in (-1, 1):
@@ -1406,22 +1886,52 @@ def shimmer(world, rng):
             ty = int(np.clip(cy - corridor_h // 2 + int(math.sin(step * 0.25) * 2), 10, h - 220))
             world.tiles[ty - 3 : ty + 4, tx] = Tile.AIR
 
-    # Gem Trees along the stone banks flanking the Shimmer pool.
+    # Crystalline Gem Trees along the stone banks flanking the Shimmer pool.
     for bank_x in (
         *range(cx - vault_r + 6, cx - pool_r - 2, 9),
         *range(cx + pool_r + 4, cx + vault_r - 5, 9),
     ):
-        if not (x0 + 2 <= bank_x < x1 - 2):
+        if not (x0 + 3 <= bank_x < x1 - 3):
             continue
         col = world.tiles[cy - 4 : cy + 4, bank_x]
         solids = np.flatnonzero(col == Tile.STONE)
         if not len(solids):
             continue
         ground = cy - 4 + int(solids[0])
-        th = int(rng.integers(6, 13))
-        if ground - th > y0 + 2 and np.all(world.tiles[ground - th : ground, bank_x] == Tile.AIR):
-            world.tiles[ground - th : ground, bank_x] = Tile.GEM_TREE
-            world.tiles[ground - th - 1 : ground - th + 1, bank_x - 2 : bank_x + 3] = Tile.GEM
+        th = int(rng.integers(7, 14))
+        top = ground - th
+        if top > y0 + 3 and np.all(world.tiles[top:ground, bank_x] == Tile.AIR):
+            world.tiles[top:ground, bank_x] = Tile.GEM_TREE
+            # Side crystal branch on taller gem trees.
+            if th >= 10:
+                bdir = -1 if rng.integers(2) == 0 else 1
+                by = top + th // 2
+                if world.tiles[by, bank_x + bdir] == Tile.AIR:
+                    world.tiles[by, bank_x + bdir] = Tile.GEM_TREE
+                    if world.tiles[by - 1, bank_x + bdir] == Tile.AIR:
+                        world.tiles[by - 1, bank_x + bdir] = Tile.GEM
+            # Faceted diamond crystal crown (not a flat rectangle bar!).
+            crown = (
+                (0, -2),
+                (-1, -1),
+                (0, -1),
+                (1, -1),
+                (-2, 0),
+                (-1, 0),
+                (0, 0),
+                (1, 0),
+                (2, 0),
+                (-1, 1),
+                (1, 1),
+            )
+            for dx_c, dy_c in crown:
+                cx_t, cy_t = bank_x + dx_c, top + dy_c
+                if world.tiles[cy_t, cx_t] == Tile.AIR:
+                    world.tiles[cy_t, cx_t] = Tile.GEM
+    # Scattered Aetherium crystalline veins lining the shimmer pool floor.
+    pool_floor = (region_tiles == Tile.STONE) & np.roll(shimmer_deep, 1, axis=0)
+    aeth_pick = pool_floor & (rng.random(pool_floor.shape) < 0.35)
+    region_tiles[aeth_pick] = Tile.AETHERIUM
 
     _add_clipped_marker(world, "Aether", x0, y0, x1 - x0, y1 - y0, "A")
     world.metadata["shimmer_position"] = [cx, cy]
@@ -1522,8 +2032,184 @@ def spider_caves(world, rng):
         placed += 1
 
 
+def _plant_palm_tree(world, rng, x: int, y: int) -> None:
+    """Curved coastal/oasis Palm Tree with sweeping arched fronds."""
+    h, w = world.shape
+    th = int(rng.integers(10, 18))
+    if y - th < 3 or x < 6 or x >= w - 6:
+        return
+    if world.liquid_amount[y - 1, x] > 0:
+        return
+    lean = -1 if rng.integers(2) == 0 else 1
+    curve = float(rng.uniform(0.14, 0.28)) * lean
+    # Check approximate clearance along curved trunk.
+    coords: list[tuple[int, int]] = []
+    for step in range(1, th + 1):
+        tx = int(round(x + curve * ((step / th) ** 1.6) * th))
+        ty = y - step
+        if not (2 <= tx < w - 2 and 2 <= ty < h - 2) or world.tiles[ty, tx] != Tile.AIR:
+            return
+        coords.append((ty, tx))
+    for ty, tx in coords:
+        world.tiles[ty, tx] = Tile.PALM_TREE
+    top_y, top_x = coords[-1]
+    # Sweeping arched palm fronds drooping left, right, and upward.
+    fronds = (
+        (-4, 1),
+        (-3, 0),
+        (-2, -1),
+        (-1, -1),
+        (0, -2),
+        (1, -1),
+        (2, -1),
+        (3, 0),
+        (4, 1),
+        (-3, 1),
+        (-2, 0),
+        (2, 0),
+        (3, 1),
+        (-1, -2),
+        (1, -2),
+        (0, -1),
+    )
+    for dx, dy in fronds:
+        fx, fy = top_x + dx, top_y + dy
+        if 1 <= fx < w - 1 and 1 <= fy < h - 1 and world.tiles[fy, fx] == Tile.AIR:
+            world.tiles[fy, fx] = Tile.PALM_LEAF
+
+
+def _plant_biome_tree(world, rng, x: int, y: int, ground: Tile) -> None:
+    """Grow biome-distinct tree silhouettes (Oak, Boreal Pine, Mahogany, Evil, Hallow, Palm)."""
+    h, w = world.shape
+    if ground is Tile.SAND:
+        _plant_palm_tree(world, rng, x, y)
+        return
+
+    if ground is Tile.SNOW:
+        # Tiered conical Boreal Pine.
+        th = int(rng.integers(11, 21))
+        top = max(3, y - th)
+        if not np.all(world.tiles[top:y, x] == Tile.AIR):
+            return
+        world.tiles[top:y, x] = Tile.BOREAL_TREE
+        crown_bottom = y - max(3, th // 4)
+        crown_h = max(6, crown_bottom - top + 2)
+        for row in range(max(1, top - 2), crown_bottom + 1):
+            frac = (row - (top - 2)) / max(1, crown_h)
+            # Sawtooth tiered boughs widening toward base.
+            tier_notch = 1 if (row - top) % 3 == 0 and frac > 0.2 else 0
+            half = max(0, int(round(frac * 4.2)) - tier_notch)
+            for dx in range(-half, half + 1):
+                lx = x + dx
+                if 1 <= lx < w - 1 and world.tiles[row, lx] == Tile.AIR:
+                    world.tiles[row, lx] = Tile.BOREAL_LEAF
+        return
+
+    if ground is Tile.JUNGLE_GRASS:
+        # Tall spreading umbrella Rich Mahogany + hanging jungle vines.
+        th = int(rng.integers(14, 24))
+        top = max(3, y - th)
+        if not np.all(world.tiles[top:y, x] == Tile.AIR):
+            return
+        world.tiles[top:y, x] = Tile.MAHOGANY_TREE
+        # Forked upper branches.
+        for side in (-1, 1):
+            for step in range(1, 3):
+                bx, by = x + side * step, top + 2 - step
+                if 1 <= bx < w - 1 and 1 <= by < h - 1 and world.tiles[by, bx] == Tile.AIR:
+                    world.tiles[by, bx] = Tile.MAHOGANY_TREE
+        crx = int(rng.integers(5, 8))
+        cry = int(rng.integers(2, 4))
+        cy0, cy1 = max(1, top - cry), min(h - 1, top + 2)
+        cx0, cx1 = max(1, x - crx), min(w - 1, x + crx + 1)
+        yy, xx = np.ogrid[cy0:cy1, cx0:cx1]
+        canopy = ((xx - x) / crx) ** 2 + ((yy - (top - 1)) / max(1.5, cry + 0.6)) ** 2 <= (
+            0.95 + rng.random((cy1 - cy0, cx1 - cx0)) * 0.22
+        )
+        patch = world.tiles[cy0:cy1, cx0:cx1]
+        patch[canopy & (patch == Tile.AIR)] = Tile.MAHOGANY_LEAF
+        # Hanging vines from outer canopy underside.
+        for vx in range(max(2, x - crx + 1), min(w - 2, x + crx), 2):
+            if vx == x or rng.random() > 0.45:
+                continue
+            if world.tiles[top + 1, vx] == Tile.MAHOGANY_LEAF:
+                vlen = int(rng.integers(3, 8))
+                for step in range(1, vlen + 1):
+                    vy = top + 1 + step
+                    if vy >= y - 1 or world.tiles[vy, vx] != Tile.AIR:
+                        break
+                    world.tiles[vy, vx] = Tile.VINE
+        return
+
+    style_map = {
+        Tile.GRASS: (Tile.TREE, Tile.LEAF, 10, 20, 3, 6, 3, 5, False),
+        Tile.CORRUPT_GRASS: (Tile.EBONWOOD_TREE, Tile.EBONWOOD_LEAF, 10, 19, 3, 5, 3, 5, True),
+        Tile.CRIMSON_GRASS: (Tile.SHADEWOOD_TREE, Tile.SHADEWOOD_LEAF, 10, 19, 3, 6, 3, 5, True),
+        Tile.HALLOW_GRASS: (Tile.PEARLWOOD_TREE, Tile.PEARLWOOD_LEAF, 12, 22, 3, 5, 4, 6, False),
+    }
+    trunk_tile, leaf_tile, h_lo, h_hi, rx_lo, rx_hi, ry_lo, ry_hi, gnarled = style_map[ground]
+    th = int(rng.integers(h_lo, h_hi))
+    top = max(3, y - th)
+    if not np.all(world.tiles[top:y, x] == Tile.AIR):
+        return
+    cur_x = x
+    for row in range(y - 1, top - 1, -1):
+        if gnarled and (y - row) in (th // 2, th // 2 + 1) and rng.random() < 0.35:
+            nx = int(np.clip(cur_x + (-1 if rng.integers(2) == 0 else 1), 2, w - 3))
+            if world.tiles[row, nx] == Tile.AIR:
+                cur_x = nx
+        world.tiles[row, cur_x] = trunk_tile
+    # Small side branches on taller trees.
+    for by in range(top + 3, y - 3, 4):
+        if rng.random() < 0.45:
+            bdir = -1 if rng.integers(2) == 0 else 1
+            bx = cur_x + bdir
+            if 1 <= bx < w - 1 and world.tiles[by, bx] == Tile.AIR:
+                world.tiles[by, bx] = trunk_tile
+                if 1 <= bx + bdir < w - 1 and world.tiles[by - 1, bx + bdir] == Tile.AIR:
+                    world.tiles[by - 1, bx + bdir] = leaf_tile
+    crx = int(rng.integers(rx_lo, rx_hi))
+    cry = int(rng.integers(ry_lo, ry_hi))
+    cy0, cy1 = max(1, top - cry), min(h - 1, top + cry + 1)
+    cx0, cx1 = max(1, cur_x - crx), min(w - 1, cur_x + crx + 1)
+    yy, xx = np.ogrid[cy0:cy1, cx0:cx1]
+    if ground is Tile.HALLOW_GRASS:
+        # Tapered teardrop Hallow crown.
+        canopy = ((xx - cur_x) / max(1.5, crx * 0.85)) ** 2 + (
+            (yy - (top - 1)) / max(2.0, cry * 1.15)
+        ) ** 2 <= (0.9 + rng.random((cy1 - cy0, cx1 - cx0)) * 0.2)
+    else:
+        canopy = ((xx - cur_x) / crx) ** 2 + ((yy - top) / cry) ** 2 <= (
+            0.90 + rng.random((cy1 - cy0, cx1 - cx0)) * 0.26
+        )
+    patch = world.tiles[cy0:cy1, cx0:cx1]
+    patch[canopy & (patch == Tile.AIR)] = leaf_tile
+
+
+_TREE_BLOCKERS = (
+    Tile.LIVING_WOOD,
+    Tile.LEAF,
+    Tile.TREE,
+    Tile.BOREAL_TREE,
+    Tile.BOREAL_LEAF,
+    Tile.PALM_TREE,
+    Tile.PALM_LEAF,
+    Tile.MAHOGANY_TREE,
+    Tile.MAHOGANY_LEAF,
+    Tile.EBONWOOD_TREE,
+    Tile.EBONWOOD_LEAF,
+    Tile.SHADEWOOD_TREE,
+    Tile.SHADEWOOD_LEAF,
+    Tile.PEARLWOOD_TREE,
+    Tile.PEARLWOOD_LEAF,
+    Tile.SKY_BRICK,
+    Tile.PYRAMID_BRICK,
+    *DUNGEON_TILES,
+)
+
+
 def planting_trees(world, rng):
-    """Organic multi-height Terraria surface trees with clustered leafy canopies."""
+    """Biome-distinct surface trees (Oak, Boreal Pine, Mahogany, Evil, Hallow) + Island trees."""
     h, w = world.shape
     tree_hosts = (
         Tile.GRASS,
@@ -1539,40 +2225,229 @@ def planting_trees(world, rng):
         if abs(x - spawn_x) <= 5:
             x += int(rng.integers(7, 14))
             continue
-        # Walk surface columns; also grow small trees on Floating Islands!
         y = int(world.surface[x])
         if 15 <= y < h - 20 and world.tiles[y, x] in tree_hosts:
-            # Skip near Living Trees or Dungeon bricks.
-            hood = world.tiles[max(0, y - 16) : min(h, y + 3), max(0, x - 3) : min(w, x + 4)]
-            if not np.any(np.isin(hood, (Tile.LIVING_WOOD, Tile.LEAF, Tile.TREE, *DUNGEON_TILES))):
-                th = int(rng.integers(9, 21))
-                top = max(2, y - th)
-                if np.all(world.tiles[top:y, x] == Tile.AIR):
-                    world.tiles[top:y, x] = Tile.TREE
-                    # Small side branches on taller trees.
-                    for by in range(top + 3, y - 3, 4):
-                        if rng.random() < 0.45:
-                            bdir = -1 if rng.integers(2) == 0 else 1
-                            bx = x + bdir
-                            if 1 <= bx < w - 1 and world.tiles[by, bx] == Tile.AIR:
-                                world.tiles[by, bx] = Tile.TREE
-                                if (
-                                    1 <= bx + bdir < w - 1
-                                    and world.tiles[by - 1, bx + bdir] == Tile.AIR
-                                ):
-                                    world.tiles[by - 1, bx + bdir] = Tile.LEAF
-                    # Multi-lobe puffy canopy (not a flat 1-row bar!).
-                    crx = int(rng.integers(3, 6))
-                    cry = int(rng.integers(3, 5))
-                    cy0, cy1 = max(1, top - cry), min(h - 1, top + cry + 1)
-                    cx0, cx1 = max(1, x - crx), min(w - 1, x + crx + 1)
-                    yy, xx = np.ogrid[cy0:cy1, cx0:cx1]
-                    canopy = ((xx - x) / crx) ** 2 + ((yy - top) / cry) ** 2 <= (
-                        0.92 + rng.random((cy1 - cy0, cx1 - cx0)) * 0.25
-                    )
-                    patch = world.tiles[cy0:cy1, cx0:cx1]
-                    patch[canopy & (patch == Tile.AIR)] = Tile.LEAF
-        x += int(rng.integers(7, 17))
+            hood = world.tiles[max(0, y - 18) : min(h, y + 3), max(0, x - 4) : min(w, x + 5)]
+            if not np.any(np.isin(hood, _TREE_BLOCKERS)):
+                _plant_biome_tree(world, rng, x, y, Tile(int(world.tiles[y, x])))
+        x += int(rng.integers(7, 16))
+
+    # Plant small oaks on exposed grass ledges of Floating Islands (avoiding Sky Houses).
+    for marker in world.structures:
+        if marker.kind != "Floating island":
+            continue
+        ix0, ix1 = max(5, marker.x + 4), min(w - 5, marker.x + marker.width - 4)
+        iy0, iy1 = max(5, marker.y - 4), min(h - 10, marker.y + marker.height)
+        for ix in range(ix0, ix1, 9):
+            col = world.tiles[iy0:iy1, ix]
+            grass_rows = np.flatnonzero(col == Tile.GRASS)
+            if not len(grass_rows):
+                continue
+            gy = iy0 + int(grass_rows[0])
+            hood = world.tiles[max(0, gy - 14) : min(h, gy + 2), max(0, ix - 4) : min(w, ix + 5)]
+            if not np.any(np.isin(hood, _TREE_BLOCKERS)):
+                _plant_biome_tree(world, rng, ix, gy, Tile.GRASS)
+
+
+def coastal_plants(world, rng):
+    """Multi-arm Desert Saguaro Cacti + curved coastal Ocean Palm Trees."""
+    h, w = world.shape
+    spawn_x = int(world.metadata.get("spawn_x", w // 2))
+
+    # 1. Multi-arm Desert Cacti on dry Desert Sand.
+    x = 345
+    while x < w - 345:
+        if abs(x - spawn_x) <= 6:
+            x += 8
+            continue
+        y = int(world.surface[x])
+        if (
+            15 <= y < h - 25
+            and world.tiles[y, x] == Tile.SAND
+            and world.biomes[y, x] == Biome.DESERT
+            and world.liquid_amount[y - 1, x] == 0
+        ):
+            hood = world.tiles[max(0, y - 10) : min(h, y + 2), max(0, x - 3) : min(w, x + 4)]
+            if not np.any(np.isin(hood, (Tile.CACTUS, Tile.PYRAMID_BRICK, *_TREE_BLOCKERS))):
+                ch = int(rng.integers(4, 9))
+                if y - ch >= 3 and np.all(world.tiles[y - ch : y, x] == Tile.AIR):
+                    world.tiles[y - ch : y, x] = Tile.CACTUS
+                    # 1 or 2 asymmetric saguaro arms stepping out and climbing.
+                    for side in (-1, 1):
+                        if rng.random() < 0.65:
+                            arm_y = y - int(rng.integers(2, max(3, ch - 1)))
+                            arm_h = int(rng.integers(2, 5))
+                            ax = x + side
+                            if 2 <= ax < w - 2 and world.tiles[arm_y, ax] == Tile.AIR:
+                                world.tiles[arm_y, ax] = Tile.CACTUS
+                                outer_x = ax + side if rng.random() < 0.45 else ax
+                                if 1 <= outer_x < w - 1:
+                                    for step in range(arm_h):
+                                        ay = arm_y - step
+                                        if ay >= 2 and world.tiles[ay, outer_x] == Tile.AIR:
+                                            world.tiles[ay, outer_x] = Tile.CACTUS
+                x += int(rng.integers(9, 20))
+                continue
+        x += 3
+
+    # 2. Leaning Palm Trees along dry Ocean Beach shores.
+    for start, end in ((12, 345), (w - 345, w - 12)):
+        px = start + int(rng.integers(4, 14))
+        while px < end:
+            y = int(world.surface[px])
+            if (
+                20 <= y < h - 25
+                and world.tiles[y, px] == Tile.SAND
+                and world.liquid_amount[y - 1, px] == 0
+                and np.all(world.liquid_amount[max(0, y - 5) : y, px] == 0)
+            ):
+                hood = world.tiles[max(0, y - 16) : min(h, y + 2), max(0, px - 5) : min(w, px + 6)]
+                if not np.any(np.isin(hood, _TREE_BLOCKERS)):
+                    _plant_palm_tree(world, rng, px, y)
+                    px += int(rng.integers(14, 26))
+                    continue
+            px += 4
+
+
+def stalactites(world, rng):
+    """Hanging Ice Biome icicles (1-3 tiles) and Stone/Marble/Granite/Sandstone stalactites."""
+    h, w = world.shape
+    y0 = max(20, world.layers.world_surface - 15)
+    y1 = min(h - 10, world.layers.underworld - 8)
+    region = world.tiles[y0:y1, :]
+    walls = world.walls[y0:y1, :]
+    protected_wall = np.isin(
+        walls, (Wall.DUNGEON, Wall.DUNGEON_GREEN, Wall.DUNGEON_PINK, Wall.LIHZAHRD, Wall.WOOD)
+    )
+    air_below = np.zeros_like(region, dtype=bool)
+    air_below[:-1] = (region[1:] == Tile.AIR) & ~protected_wall[1:]
+
+    # 1. Ice Biome icicles (1-3 tile hanging spears beneath Snow/Ice ceilings).
+    ice_ceil = np.isin(region, (Tile.ICE, Tile.SNOW)) & air_below
+    iy, ix = np.nonzero(ice_ceil)
+    if len(ix):
+        keep = rng.random(len(ix)) < 0.16
+        last_x = -10
+        last_y = -10
+        for r_idx, c_idx in zip(iy[keep], ix[keep], strict=True):
+            ry, rx = y0 + int(r_idx), int(c_idx)
+            if ry == last_y and abs(rx - last_x) < 2:
+                continue
+            length = int(rng.integers(1, 4))
+            for step in range(1, length + 1):
+                if (
+                    ry + step >= y1
+                    or world.tiles[ry + step, rx] != Tile.AIR
+                    or world.liquid_amount[ry + step, rx] > 0
+                ):
+                    break
+                world.tiles[ry + step, rx] = Tile.ICICLE
+            last_x, last_y = rx, ry
+
+    # 2. Stone/Marble/Granite/Sandstone cavern stalactites (1-2 tiles).
+    stone_ceil = (
+        np.isin(
+            region,
+            (
+                Tile.STONE,
+                Tile.MARBLE,
+                Tile.GRANITE,
+                Tile.SANDSTONE,
+                Tile.HARDENED_SAND,
+                *_MOSS_VARIANTS,
+            ),
+        )
+        & air_below
+    )
+    sy, sx = np.nonzero(stone_ceil)
+    if len(sx):
+        keep = rng.random(len(sx)) < 0.055
+        last_x = -10
+        last_y = -10
+        for r_idx, c_idx in zip(sy[keep], sx[keep], strict=True):
+            ry, rx = y0 + int(r_idx), int(c_idx)
+            if ry == last_y and abs(rx - last_x) < 3:
+                continue
+            length = 2 if rng.random() < 0.45 else 1
+            for step in range(1, length + 1):
+                if (
+                    ry + step >= y1
+                    or world.tiles[ry + step, rx] != Tile.AIR
+                    or world.liquid_amount[ry + step, rx] > 0
+                ):
+                    break
+                world.tiles[ry + step, rx] = Tile.STALACTITE
+            last_x, last_y = rx, ry
+
+
+def buried_chests(world, rng):
+    """Biome-matched Underground Cabins with beams, platforms, torches, cobwebs, and chests."""
+    from terraexplorer.generation import _place_surface_objects
+
+    h, w = world.shape
+    target_houses = 26
+    placed_houses = 0
+    for _ in range(target_houses * 32):
+        if placed_houses >= target_houses:
+            break
+        rw = int(rng.integers(22, 34))
+        rh = int(rng.integers(12, 19))
+        x = int(rng.integers(360, w - 360 - rw))
+        y = int(
+            rng.integers(
+                world.layers.world_surface + 35,
+                max(world.layers.world_surface + 40, world.layers.underworld - rh - 12),
+            )
+        )
+        if not _can_place(world, x, y, rw, rh, padding=9):
+            continue
+        local_tiles = world.tiles[y : y + rh, x : x + rw]
+        air_share = float(np.mean(local_tiles == Tile.AIR))
+        if not 0.10 <= air_share <= 0.80 or np.any(world.liquid_amount[y : y + rh, x : x + rw] > 0):
+            continue
+
+        biome = Biome(int(world.biomes[y + rh // 2, x + rw // 2]))
+        frame_tile, back_wall = {
+            Biome.SNOW: (Tile.BOREAL_TREE, Wall.WOOD),
+            Biome.DESERT: (Tile.PYRAMID_BRICK, Wall.SANDSTONE),
+            Biome.JUNGLE: (Tile.MAHOGANY_TREE, Wall.JUNGLE),
+            Biome.MUSHROOM: (Tile.WOOD, Wall.MUSHROOM),
+        }.get(biome, (Tile.WOOD, Wall.WOOD))
+
+        # Shell + cleared interior + backwall.
+        world.tiles[y : y + rh, x : x + rw] = frame_tile
+        world.tiles[y + 1 : y + rh - 1, x + 1 : x + rw - 1] = Tile.AIR
+        world.walls[y + 1 : y + rh - 1, x + 1 : x + rw - 1] = back_wall
+        world.liquid_amount[y : y + rh, x : x + rw] = 0
+        world.liquid_kind[y : y + rh, x : x + rw] = Liquid.NONE
+
+        # Optional upper floor platform with stair opening.
+        if rh >= 15:
+            mid_y = y + rh // 2
+            world.tiles[mid_y, x + 1 : x + rw - 1] = Tile.PLATFORM
+            stair_x = x + 3 if placed_houses % 2 == 0 else x + rw - 6
+            world.tiles[mid_y, stair_x : stair_x + 3] = Tile.AIR
+            # Upper-floor torch sconce.
+            world.tiles[y + 2, x + rw // 2] = Tile.TORCH
+
+        # Doorway breach on one side, chest + warm torch + cobwebs inside.
+        door_left = bool(rng.integers(2))
+        door_x = x if door_left else x + rw - 1
+        world.tiles[y + rh - 4 : y + rh - 1, door_x] = Tile.AIR
+        chest_x = x + rw - 4 if door_left else x + 3
+        world.tiles[y + rh - 2, chest_x] = Tile.CHEST
+        torch_x = x + rw // 2
+        world.tiles[y + rh - 4, torch_x] = Tile.TORCH
+        # Abandoned ceiling-corner cobwebs.
+        for wx, wy in ((x + 1, y + 1), (x + 2, y + 1), (x + rw - 2, y + 1), (x + rw - 2, y + 2)):
+            if world.tiles[wy, wx] == Tile.AIR:
+                world.tiles[wy, wx] = Tile.COBWEB
+
+        _add_clipped_marker(world, "Underground cabin", x, y, rw, rh, "⌂")
+        placed_houses += 1
+
+    world.metadata["underground_cabin_count"] = placed_houses
+    _place_surface_objects(world, rng, Tile.CHEST, max(0, 72 - placed_houses))
 
 
 def apply_meteorite(world, x: int, rng) -> StructureMarker:
@@ -1690,6 +2565,10 @@ def jungle_temple(world, rng):
             if c0 <= c1:
                 outer[row, c0 : c1 + 1] = True
     _paint_structure(world, outer, inner, Tile.LIHZAHRD_BRICK, Wall.LIHZAHRD)
+    # Warm Lihzahrd torch lights in temple chambers.
+    for rx, ry, _rw, _rh in rooms:
+        if 2 <= ry < h - 2 and 2 <= rx < w - 2 and world.tiles[ry, rx] == Tile.AIR:
+            world.tiles[ry, rx] = Tile.TORCH
     _marker(world, "Jungle temple", outer, "T")
     world.metadata["temple_rooms"] = rooms
     world.metadata["temple_room_count"] = len(rooms)
@@ -1808,6 +2687,10 @@ SMALL_HANDLERS = {
     "terrain": terrain,
     "dunes": dunes,
     "ocean_sand": ocean_sand,
+    "sand_patches": sand_patches,
+    "rocks_in_dirt": rocks_in_dirt,
+    "dirt_in_rocks": dirt_in_rocks,
+    "clay": clay,
     "beaches": beaches,
     "small_holes": small_holes,
     "dirt_caves": dirt_caves,
@@ -1819,13 +2702,21 @@ SMALL_HANDLERS = {
     "mushroom_patches": mushroom_patches,
     "granite": granite,
     "marble": marble,
+    "silt": silt,
+    "shinies": shinies,
     "evil_biome": evil_biome,
     "underworld": underworld,
     "dungeon": dungeon,
+    "slush": slush,
+    "gems": gems,
     "shimmer": shimmer,
     "living_trees": living_trees,
     "jungle_temple": jungle_temple,
     "hives": hives,
+    "buried_chests": buried_chests,
     "spider_caves": spider_caves,
+    "moss": moss,
     "planting_trees": planting_trees,
+    "coastal_plants": coastal_plants,
+    "stalactites": stalactites,
 }

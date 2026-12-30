@@ -5,6 +5,7 @@ from PIL import Image
 
 from scripts.generate_media import _spawn_heat_scores
 from terraexplorer.config import WorldConfig
+from terraexplorer.model import GeneratedWorld, LayerDepths
 from terraexplorer.pipeline import generate_world
 from terraexplorer.render import (
     render_world,
@@ -13,6 +14,7 @@ from terraexplorer.render import (
     save_png,
     summary_json,
 )
+from terraexplorer.tiles import Tile
 
 
 def test_renderer_and_png_export(tmp_path) -> None:
@@ -81,3 +83,39 @@ def test_spawn_heat_scores_are_normalized_ground_candidate_mass() -> None:
     # appropriately positioned hypothetical player, not arbitrary suppression.
     assert not np.any(scores[world.tiles == 0])
     assert np.any(scores > 0)
+
+
+def test_procedural_subtile_pixel_art_and_cave_ambient_occlusion() -> None:
+    config = WorldConfig(seed="subtile-ao")
+    base = GeneratedWorld.empty(config)
+    h, w = 24, 24
+    world = GeneratedWorld(
+        config=config,
+        tiles=np.full((h, w), Tile.DIRT, dtype=np.uint8),
+        walls=np.zeros((h, w), dtype=np.uint8),
+        liquid_amount=np.zeros((h, w), dtype=np.uint8),
+        liquid_kind=np.zeros((h, w), dtype=np.uint8),
+        biomes=np.ones((h, w), dtype=np.uint8),
+        surface=np.full(w, 2, dtype=np.int16),
+        layers=LayerDepths(2, 10, 22),
+        metadata={},
+        structures=[],
+        pass_results=[],
+    )
+    del base
+    world.tiles[8:14, 8:14] = Tile.AIR
+    world.tiles[2:6, 2:6] = Tile.DUNGEON_BRICK
+    world.tiles[10, 10] = Tile.TORCH
+
+    # 1. Sub-tile 4x4 pixel art produces genuine internal detail inside a single tile.
+    zoomed = np.asarray(render_world(world, scale=4, markers=False, material_texture=True))
+    dirt_tile = zoomed[16 * 4 : 17 * 4, 16 * 4 : 17 * 4]
+    brick_tile = zoomed[3 * 4 : 4 * 4, 3 * 4 : 4 * 4]
+    assert np.unique(dirt_tile.reshape(-1, 3), axis=0).shape[0] >= 4
+    assert np.unique(brick_tile.reshape(-1, 3), axis=0).shape[0] >= 3
+
+    # 2. Cave ambient occlusion darkens deep interior rock relative to cave-bordering rock.
+    flat = np.asarray(render_world(world, scale=1, markers=False, material_texture=False))
+    cave_edge_luma = float(flat[11, 14].mean())
+    deep_interior_luma = float(flat[11, 20].mean())
+    assert cave_edge_luma > deep_interior_luma

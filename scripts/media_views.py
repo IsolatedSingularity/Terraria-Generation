@@ -55,11 +55,21 @@ def overview(world, size=(1120, 320), *, biome_overlay: bool = False):
     ).resize(size, Image.Resampling.NEAREST)
 
 
-def detail(world, left, top, width=96, height=64, scale=4, *, biome_overlay: bool = False):
+def detail(
+    world,
+    left,
+    top,
+    width=96,
+    height=64,
+    scale=4,
+    *,
+    biome_overlay: bool = False,
+    material_texture: bool = True,
+):
     return render_world(
         crop_world(world, left, top, width, height),
         scale=scale,
         markers=False,
         biome_overlay=biome_overlay,
-        material_texture=False,
+        material_texture=material_texture,
     )

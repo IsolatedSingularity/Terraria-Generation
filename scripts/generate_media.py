@@ -786,9 +786,11 @@ def build_biome_study() -> None:
         ("CORRUPTION", Evil.CORRUPTION),
         ("CRIMSON", Evil.CRIMSON),
         ("GLOWING MUSHROOM", Evil.CORRUPTION),
+        ("AETHER", Evil.CORRUPTION),
         ("METEORITE", Evil.CRIMSON),
         ("UNDERGROUND OCEAN", Evil.CORRUPTION),
         ("SPIDER NEST", Evil.CRIMSON),
+        ("UNDERWORLD", Evil.CRIMSON),
     )
     fixed_seeds = dict(
         zip(
@@ -801,17 +803,19 @@ def build_biome_study() -> None:
                 "Glass Horizon",
                 "Cinder Archive",
                 "Emerald Hunger",
+                "Ash Compass",
                 "Iron Orchard",
                 "Ash Compass",
                 "Deep Lantern",
+                "The Long Way Down",
             ),
             strict=True,
         )
     )
     cards: list[Image.Image] = []
     selected_seeds: dict[str, str] = {}
-    scale = 4
-    crop_width, crop_height = 96, 64
+    scale = 3
+    crop_width, crop_height = 180, 115
     for label, evil in studies:
         seed = fixed_seeds[label]
         base_world = _biome_candidate_world(seed, evil)
@@ -823,14 +827,24 @@ def build_biome_study() -> None:
             crop_width,
             crop_height,
             surface_aligned=surface_aligned,
+            sky_headroom=14 if label == "DESERT" else None,
         )
         selected_seeds[label] = seed
-        image = detail(world, left, top, crop_width, crop_height, scale, biome_overlay=False)
+        image = detail(
+            world,
+            left,
+            top,
+            crop_width,
+            crop_height,
+            scale,
+            biome_overlay=False,
+            material_texture=True,
+        )
         cards.append(
             add_title_bar(
                 image,
                 label,
-                f"seed {seed} | {descriptor.format(count=subject_count)}",
+                f"seed {seed} | 180x115 tiles | {descriptor.format(count=subject_count)}",
             )
         )
 
@@ -914,6 +928,19 @@ def _biome_subject(
             | (world.tiles == Tile.GIANT_MUSHROOM)
         )
         return world, mask, _mask_anchor(mask), False, "{count:,} Mushroom tiles"
+    if label == "AETHER":
+        shimmer_pos = world.metadata.get("shimmer_position")
+        anchor = (
+            (int(shimmer_pos[0]), int(shimmer_pos[1]) - 8)
+            if shimmer_pos is not None
+            else (_marker_anchor(world, "Aether") or (world.shape[1] // 2, world.layers.rock_layer))
+        )
+        mask = (
+            (world.biomes == Biome.SHIMMER)
+            | (world.liquid_kind == Liquid.SHIMMER)
+            | (world.tiles == Tile.GEM_TREE)
+        )
+        return world, mask, anchor, False, "{count:,} Aether tiles"
     if label == "METEORITE":
         meteor_world = _with_media_meteorite(world)
         mask = meteor_world.tiles == Tile.METEORITE
@@ -931,6 +958,24 @@ def _biome_subject(
     if label == "SPIDER NEST":
         mask = (world.walls == Wall.SPIDER) | (world.tiles == Tile.COBWEB)
         return world, mask, _mask_anchor(mask), False, "{count:,} Spider Nest tiles"
+    if label == "UNDERWORLD":
+        house_anchor = _marker_anchor(world, "Ruined house", prefer="median_x")
+        anchor = (
+            (
+                house_anchor[0],
+                min(world.shape[0] - 60, max(world.layers.underworld + 55, house_anchor[1])),
+            )
+            if house_anchor is not None
+            else (world.shape[1] // 2, world.shape[0] - 95)
+        )
+        mask = (
+            (world.tiles == Tile.ASH)
+            | (world.tiles == Tile.HELLSTONE)
+            | (world.tiles == Tile.OBSIDIAN_BRICK)
+            | (world.tiles == Tile.HELLSTONE_BRICK)
+            | ((world.liquid_kind == Liquid.LAVA) & (world.liquid_amount > 0))
+        )
+        return world, mask, anchor, False, "{count:,} Underworld tiles"
     raise ValueError(f"Unknown biome study {label}")
 
 
@@ -942,19 +987,22 @@ def _best_subject_crop(
     crop_height: int,
     *,
     surface_aligned: bool,
+    sky_headroom: int | None = None,
 ) -> tuple[int, int, float, int]:
     best_score = -1.0
     best_position = (0, 0, 0)
     center_x, center_y = center
-    minimum_center = max(crop_width // 2, center_x - 24)
-    maximum_center = min(world.shape[1] - crop_width // 2, center_x + 24)
-    for candidate_center in range(minimum_center, maximum_center + 1, 2):
+    search_span = 40 if crop_width >= 150 else 24
+    minimum_center = max(crop_width // 2, center_x - search_span)
+    maximum_center = min(world.shape[1] - crop_width // 2, center_x + search_span)
+    headroom = sky_headroom if sky_headroom is not None else max(22, round(crop_height * 0.28))
+    for candidate_center in range(minimum_center, maximum_center + 1, 4):
         left = int(np.clip(candidate_center - crop_width // 2, 0, world.shape[1] - crop_width))
         if surface_aligned:
-            top_candidates = [int(world.surface[candidate_center]) - 22]
+            top_candidates = [int(world.surface[candidate_center]) - headroom]
         else:
             base_top = center_y - crop_height // 2
-            top_candidates = list(range(base_top - 10, base_top + 11, 5))
+            top_candidates = list(range(base_top - 12, base_top + 13, 6))
         for top_candidate in top_candidates:
             top = int(np.clip(top_candidate, 0, world.shape[0] - crop_height))
             local_subject = subject_mask[top : top + crop_height, left : left + crop_width]
