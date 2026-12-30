@@ -11,6 +11,7 @@ import math
 
 import numpy as np
 
+from terraexplorer.cancellation import check_cancelled
 from terraexplorer.config import Evil
 from terraexplorer.fidelity.living_trees import LivingTreesReplay
 from terraexplorer.fidelity.pass_snapshot import RAW_DTYPE
@@ -348,6 +349,7 @@ def hardmode(world, rng):
 
 def runner(world, rng, x, y, strength, steps, wet=False):
     """TileRunner's clipped taper, jittered L1 footprint and bounded velocity."""
+    check_cancelled()
     h, w = world.shape
     tiles = world.tiles
     liq_amt = world.liquid_amount
@@ -358,6 +360,8 @@ def runner(world, rng, x, y, strength, steps, wet=False):
     inv_steps = 1.0 / max(1, steps)
     dv = rng.integers(-10, 11, size=(steps, 2)) * 0.05
     for step in range(steps):
+        if (step & 63) == 63:
+            check_cancelled()
         radius = strength * (1.0 - step * inv_steps) * 0.5
         if radius < 0.5:
             break
@@ -402,6 +406,7 @@ def _deposit_runner(
     avoid_wall: Wall | None = None,
 ) -> None:
     """Terraria 1.4.5.7 TileRunner solid deposit: jagged L1 diamond + tapering velocity drift."""
+    check_cancelled()
     h, w = world.shape
     tiles = world.tiles
     biomes = world.biomes

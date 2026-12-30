@@ -7,6 +7,21 @@ All notable project changes are documented here. This project follows
 
 ### Changed
 
+- Rebuilt the desktop application from Tkinter to a modular **PySide6 / Qt
+  Desktop Studio** (`terraexplorer/ui/` + `terraexplorer/gui.py`, optional
+  `[gui]` extra) featuring a full-width true-aspect `3.5:1` panoramic overview
+  minimap with draggable camera reticle and clickable landmark pins, a
+  cursor-anchored zoomable detail viewport with on-demand `4 x 4` procedural
+  pixel art (`render_region`), floating live hover tile HUD, landmark jump
+  pills, docked reversible evolution timeline, collapsible Generation Controls
+  and searchable 107-Pass Inspector drawers, and Dark/Light themes.
+- Added thread-safe cooperative mid-pass cancellation (`terraexplorer/cancellation.py`),
+  fast panoramic `render_overview`, strict active-world PNG/GIF/NPZ/JSON export
+  binding after sidebar edits (P1.2), accurate Split-comparison hover/click
+  coordinate mapping across mismatched Preview/Small scales and divider exclusion
+  (P1.3), explicit metadata-only Difficulty labeling (P1.4), live process RSS
+  telemetry (P1.8), offscreen Qt GUI tests and screenshot capture, and an
+  automated Windows PyInstaller EXE `--smoke-test` check (P1.7).
 - Replaced the landmark atlas with an annotated `4200 x 1200` Feature
   Distribution world and expanded the README hero with missing biome,
   minibiome, track, cave, and visualization-only Meteorite milestones.

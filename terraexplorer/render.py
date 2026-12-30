@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from terraexplorer.config import WorldConfig, WorldScale
-from terraexplorer.model import GeneratedWorld, StructureMarker
+from terraexplorer.model import GeneratedWorld, LayerDepths, StructureMarker
 from terraexplorer.pipeline import TerraExplorerPipeline
 from terraexplorer.tiles import TILE_STYLES, WALL_COLORS, Biome, Liquid, Tile, Wall
 
@@ -697,6 +697,9 @@ def _subtile_upscale(
     pixels: np.ndarray,
     bg_pixels: np.ndarray,
     scale: int,
+    *,
+    origin_x: int = 0,
+    origin_y: int = 0,
 ) -> np.ndarray:
     """Render vectorized procedural 4x4 sub-tile pixel art at ``scale >= 2``."""
     height, width = world.shape
@@ -726,8 +729,8 @@ def _subtile_upscale(
     if np.any(wall_only):
         wall_scaled = np.repeat(np.repeat(wall_only, scale, axis=0), scale, axis=1)
         is_brick_wall = _BRICK_WALL_LUT[walls]
-        ty_w = np.arange(height, dtype=np.uint32)[:, None]
-        tx_w = np.arange(width, dtype=np.uint32)[None, :]
+        ty_w = np.arange(height, dtype=np.uint32)[:, None] + np.uint32(origin_y)
+        tx_w = np.arange(width, dtype=np.uint32)[None, :] + np.uint32(origin_x)
         w_var = ((tx_w * 374761393) ^ (ty_w * 668265263) ^ world.config.seed_value) & 3
         w_cat = np.where(
             is_brick_wall,
@@ -746,8 +749,8 @@ def _subtile_upscale(
         return fg
 
     # 2. Foreground procedural 4x4 sub-tile textures.
-    ty = np.arange(height, dtype=np.uint32)[:, None]
-    tx = np.arange(width, dtype=np.uint32)[None, :]
+    ty = np.arange(height, dtype=np.uint32)[:, None] + np.uint32(origin_y)
+    tx = np.arange(width, dtype=np.uint32)[None, :] + np.uint32(origin_x)
     variant = (((tx * 73856093) ^ (ty * 19349663) ^ world.config.seed_value) & 3).astype(np.uint8)
     cat = _TILE_CAT_LUT[tiles].copy()
     # Stagger brick running-bond on odd rows.
@@ -786,20 +789,20 @@ def _subtile_upscale(
     return fg.reshape((out_h, out_w, 3))
 
 
-def render_world(
+def _render_base_image(
     world: GeneratedWorld,
-    scale: int = 4,
+    scale: int,
     *,
-    biome_overlay: bool = False,
-    layer_lines: bool = False,
-    markers: bool = True,
-    material_texture: bool = True,
-    desaturate_base: bool = False,
+    biome_overlay: bool,
+    material_texture: bool,
+    desaturate_base: bool,
+    origin_x: int = 0,
+    origin_y: int = 0,
+    full_height: int | None = None,
 ) -> Image.Image:
-    """Render an original sprite-free pixel map with cave AO and sub-tile pixel art."""
-
     height, width = world.shape
-    y = np.arange(height, dtype=np.float32)[:, None]
+    total_height = height if full_height is None else full_height
+    y = (np.arange(height, dtype=np.float32) + float(origin_y))[:, None]
 
     # Depth-aware background: twilight sky above surface, dark slate underground,
     # warm volcanic gloom in the Underworld (works cleanly on cropped sub-regions too!).
@@ -828,15 +831,17 @@ def render_world(
     tile_pixels = _TILE_PALETTE[world.tiles].astype(np.float32)
 
     # Depth lighting + morphological Cave Ambient Occlusion.
-    rel_depth = np.clip((y - max(0.0, surf_y - 120.0)) / max(1.0, float(height)), 0.0, 1.0)
+    rel_depth = np.clip((y - max(0.0, surf_y - 120.0)) / max(1.0, float(total_height)), 0.0, 1.0)
     lighting = 1.0 - rel_depth * 0.16
-    if uw_y < height:
-        lighting[max(0, int(uw_y)) :] = 0.94
+    local_uw = int(uw_y) - origin_y
+    if local_uw < height:
+        lighting[max(0, local_uw) :] = 0.94
     ao = _cave_ambient_occlusion(world.tiles)
 
     # Subtle per-tile tonal variation (helps break uniform areas even at scale=1).
     if material_texture:
-        yy, xx = np.indices(world.shape, dtype=np.uint32)
+        yy = np.arange(height, dtype=np.uint32)[:, None] + np.uint32(origin_y)
+        xx = np.arange(width, dtype=np.uint32)[None, :] + np.uint32(origin_x)
         noise = ((xx * 73856093) ^ (yy * 19349663) ^ world.config.seed_value) & 15
         tile_var = 0.93 + noise.astype(np.float32) / 115.0
         shaded = tile_pixels * (tile_var * ao * lighting)[..., None]
@@ -901,12 +906,41 @@ def render_world(
         and not desaturate_base
         and (width * scale * height * scale) <= 12_000_000
     ):
-        scaled_pixels = _subtile_upscale(world, pixels, bg_pixels, scale)
-        image = Image.fromarray(np.clip(scaled_pixels, 0, 255).astype(np.uint8), mode="RGB")
-    else:
-        image = Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8), mode="RGB")
-        if scale != 1:
-            image = image.resize((width * scale, height * scale), Image.Resampling.NEAREST)
+        scaled_pixels = _subtile_upscale(
+            world,
+            pixels,
+            bg_pixels,
+            scale,
+            origin_x=origin_x,
+            origin_y=origin_y,
+        )
+        return Image.fromarray(np.clip(scaled_pixels, 0, 255).astype(np.uint8), mode="RGB")
+
+    image = Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8), mode="RGB")
+    if scale != 1:
+        image = image.resize((width * scale, height * scale), Image.Resampling.NEAREST)
+    return image
+
+
+def render_world(
+    world: GeneratedWorld,
+    scale: int = 4,
+    *,
+    biome_overlay: bool = False,
+    layer_lines: bool = False,
+    markers: bool = True,
+    material_texture: bool = True,
+    desaturate_base: bool = False,
+) -> Image.Image:
+    """Render an original sprite-free pixel map with cave AO and sub-tile pixel art."""
+
+    image = _render_base_image(
+        world,
+        scale,
+        biome_overlay=biome_overlay,
+        material_texture=material_texture,
+        desaturate_base=desaturate_base,
+    )
 
     draw = ImageDraw.Draw(image)
     if layer_lines:
@@ -925,6 +959,161 @@ def render_world(
         for marker in world.structures:
             _draw_marker(draw, marker, scale)
     return image
+
+
+def render_region(
+    world: GeneratedWorld,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    scale: int = 4,
+    *,
+    biome_overlay: bool = False,
+    layer_lines: bool = False,
+    markers: bool = True,
+    material_texture: bool = True,
+) -> Image.Image:
+    """Render a seamless zoomed sub-region with world-locked 4x4 sub-tile pixel art."""
+
+    height, width = world.shape
+    rx0 = max(0, min(width - 1, int(x0)))
+    rx1 = max(rx0 + 1, min(width, int(x1)))
+    ry0 = max(0, min(height - 1, int(y0)))
+    ry1 = max(ry0 + 1, min(height, int(y1)))
+
+    # 5-tile halo prevents Cave AO, bevel, and glow seams at viewport borders.
+    pad = 5
+    px0 = max(0, rx0 - pad)
+    px1 = min(width, rx1 + pad)
+    py0 = max(0, ry0 - pad)
+    py1 = min(height, ry1 + pad)
+
+    sub_world = GeneratedWorld(
+        config=world.config,
+        tiles=world.tiles[py0:py1, px0:px1],
+        walls=world.walls[py0:py1, px0:px1],
+        liquid_amount=world.liquid_amount[py0:py1, px0:px1],
+        liquid_kind=world.liquid_kind[py0:py1, px0:px1],
+        biomes=world.biomes[py0:py1, px0:px1],
+        surface=world.surface[px0:px1],
+        layers=world.layers,
+        metadata=world.metadata,
+        structures=[],
+        pass_results=[],
+    )
+    padded = _render_base_image(
+        sub_world,
+        scale,
+        biome_overlay=biome_overlay,
+        material_texture=material_texture,
+        desaturate_base=False,
+        origin_x=px0,
+        origin_y=py0,
+        full_height=height,
+    )
+    crop_box = (
+        (rx0 - px0) * scale,
+        (ry0 - py0) * scale,
+        (rx1 - px0) * scale,
+        (ry1 - py0) * scale,
+    )
+    image = padded.crop(crop_box)
+
+    draw = ImageDraw.Draw(image)
+    if layer_lines:
+        for layer_y, color in (
+            (world.layers.world_surface, "#6ed7e8"),
+            (world.layers.rock_layer, "#e4b85c"),
+            (world.layers.underworld, "#ef6262"),
+        ):
+            if ry0 <= layer_y < ry1:
+                sy = int((layer_y - ry0) * scale)
+                for start in range(0, image.width, max(4, scale * 3)):
+                    draw.line(
+                        (start, sy, start + max(1, scale), sy),
+                        fill=color,
+                        width=max(1, scale // 2),
+                    )
+
+    if markers:
+        margin = 10
+        for marker in world.structures:
+            cx = marker.x + marker.width / 2
+            cy = marker.y + marker.height / 2
+            if rx0 - margin <= cx <= rx1 + margin and ry0 - margin <= cy <= ry1 + margin:
+                shifted = StructureMarker(
+                    marker.kind,
+                    marker.x - rx0,
+                    marker.y - ry0,
+                    marker.width,
+                    marker.height,
+                    marker.symbol,
+                )
+                _draw_marker(draw, shifted, scale)
+    return image
+
+
+def render_overview(
+    world: GeneratedWorld,
+    max_width: int = 1400,
+    *,
+    biome_overlay: bool = False,
+    layer_lines: bool = False,
+    markers: bool = True,
+) -> Image.Image:
+    """Fast true-aspect panoramic overview for minimaps and Small evolution frames."""
+
+    height, width = world.shape
+    stride = max(1, width // max(1, max_width))
+    if stride == 1:
+        scale = 2 if width <= 400 else 1
+        return render_world(
+            world,
+            scale,
+            biome_overlay=biome_overlay,
+            layer_lines=layer_lines,
+            markers=markers,
+            material_texture=False,
+        )
+
+    sub_layers = LayerDepths(
+        world_surface=world.layers.world_surface // stride,
+        rock_layer=world.layers.rock_layer // stride,
+        underworld=world.layers.underworld // stride,
+    )
+    sub_markers = [
+        StructureMarker(
+            marker.kind,
+            marker.x // stride,
+            marker.y // stride,
+            max(1, marker.width // stride),
+            max(1, marker.height // stride),
+            marker.symbol,
+        )
+        for marker in world.structures
+    ]
+    sub_world = GeneratedWorld(
+        config=world.config,
+        tiles=world.tiles[::stride, ::stride],
+        walls=world.walls[::stride, ::stride],
+        liquid_amount=world.liquid_amount[::stride, ::stride],
+        liquid_kind=world.liquid_kind[::stride, ::stride],
+        biomes=world.biomes[::stride, ::stride],
+        surface=(world.surface[::stride] // stride).astype(np.int16),
+        layers=sub_layers,
+        metadata=world.metadata,
+        structures=sub_markers,
+        pass_results=[],
+    )
+    return render_world(
+        sub_world,
+        1,
+        biome_overlay=biome_overlay,
+        layer_lines=layer_lines,
+        markers=markers,
+        material_texture=False,
+    )
 
 
 def _draw_marker(draw: ImageDraw.ImageDraw, marker: StructureMarker, scale: int) -> None:

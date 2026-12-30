@@ -76,28 +76,32 @@ rail remains a focused 26-stop view of the 107-pass run.
 
 > Open the forge. Mind the lava.
 
-Python 3.11 or newer is required. Tkinter is included with standard Windows
-Python; some Linux distributions provide it separately as `python3-tk`.
+Python 3.11 or newer is required. The headless API and CLI require only NumPy
+and Pillow; install the `[gui]` extra (`PySide6-Essentials`) to launch the
+desktop studio.
 
 ```bash
 git clone https://github.com/IsolatedSingularity/Terraria-Generation.git
 cd Terraria-Generation
-python -m pip install -e .
+python -m pip install -e ".[gui]"
 python -m terraexplorer gui
 ```
 
-![TerraExplorer desktop workshop](docs/media/gui.png)
+![TerraExplorer desktop studio](docs/media/gui.png)
 
-The desktop app keeps the whole forge visible. The light-brown native Windows
-caption separates the application from the dark map table, while the seed and
-world controls remain on the left, the generated world stays central, and the
-107-pass log remains readable on the right.
+The PySide6 desktop studio frames TerraExplorer's panoramic `3.5:1` worlds in a
+dual-viewport layout: a full-width overview minimap with an interactive camera
+reticle and clickable landmark pins on top, paired with a cursor-anchored
+detail viewport rendering world-locked `4 x 4` procedural pixel art below.
+Collapsible drawers keep generation controls and the searchable 107-pass
+inspector close at hand, while a floating hover HUD reports live tile, wall,
+biome, liquid, and depth telemetry without clicking.
 
-Generation runs outside the Tk event loop and can be cancelled between passes.
-The map supports pan, zoom, tile inspection, biome and depth overlays,
-previous-world comparison, and PNG, GIF, NPZ, or JSON export. Playback reverses
-at either end of the evolution rail so the world can grow and un-grow without a
-new generation run.
+Generation runs on a background `QThread` with cooperative mid-pass
+cancellation, live memory/timing telemetry, dark and light themes, split
+previous-vs-current comparison, and strict active-world PNG, GIF, NPZ, and JSON
+exports. Playback reverses at either end of the docked evolution rail so the
+world can grow and un-grow without a new generation run.
 
 For a headless run:
 

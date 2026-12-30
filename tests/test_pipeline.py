@@ -447,6 +447,32 @@ def test_progress_and_cancellation_are_cooperative() -> None:
     assert events[-1].finished is True
 
 
+def test_small_mid_pass_cancellation_stops_promptly() -> None:
+    from terraexplorer.config import WorldScale
+
+    cancel = threading.Event()
+    cancel_set_at = [0.0]
+
+    def on_progress(event) -> None:
+        if not event.finished and event.spec.name == "Small Holes":
+            timer = threading.Timer(
+                0.04,
+                lambda: (cancel_set_at.__setitem__(0, time.perf_counter()), cancel.set()),
+            )
+            timer.daemon = True
+            timer.start()
+
+    with pytest.raises(GenerationCancelledError):
+        TerraExplorerPipeline().generate(
+            WorldConfig(seed="small-mid-cancel", scale=WorldScale.SMALL),
+            on_progress,
+            cancel,
+        )
+
+    assert cancel_set_at[0] > 0.0
+    assert (time.perf_counter() - cancel_set_at[0]) < 0.5
+
+
 def test_preview_generation_has_no_runaway_regression() -> None:
     started = time.perf_counter()
     generate_world(WorldConfig(seed="performance-smoke"))

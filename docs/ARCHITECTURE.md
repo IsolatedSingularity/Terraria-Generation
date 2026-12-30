@@ -34,11 +34,13 @@ flowchart LR
 | `geometry.py` | Clipped ellipse and directed-walk primitives. |
 | `generation.py` | Baseline pass handlers (used for Preview and non-overridden Small passes) plus `advance_biome_spread` and `apply_hardmode`. |
 | `source_generation.py` | Source-informed Terraria 1.4.5.7 Small-world pass overrides (`SMALL_HANDLERS`) and `hardmode`. |
-| `pipeline.py` | Pass ordering, per-pass RNG dispatch, events, cancellation, snapshots, timing. |
-| `render.py` | Original pixel map, overlays, symbols, and PNG/GIF/NPZ/JSON exporters. |
+| `pipeline.py` | Pass ordering, per-pass RNG dispatch, events, cancellation scope, snapshots, timing. |
+| `cancellation.py` | Thread-safe cooperative `ContextVar` cancellation check shared inside long passes. |
+| `render.py` | Original pixel map, seamless zoomed `render_region`, fast `render_overview`, overlays, symbols, and PNG/GIF/NPZ/JSON exporters. |
 | `simulations.py` | Deterministic containment and catastrophe experiments over copied state. |
 | `spawn_opportunity.py` | Source-backed ground-candidate clearance and column-mass analysis. |
-| `gui.py` | Desktop worker-thread UI over the shared API. |
+| `gui.py` | PySide6 desktop studio entry point (`terraexplorer-gui`) and `--smoke-test` hook. |
+| `ui/` | Modular PySide6 / Qt studio: `window.py`, `minimap.py`, `viewport.py`, `timeline.py`, `panels.py`, `worker.py`, `theme.py`. |
 | `cli.py` | Generate, pass inventory, benchmark, and GUI commands. |
 | `fidelity/` | Shared product primitives **and** Terraria 1.4.5.7 oracle/import tooling (see ownership boundary below). |
 
@@ -89,8 +91,10 @@ with an explanatory note. A pass with no unique grid operation is labeled
 
 ### Thread ownership
 
-Generation may run off the GUI thread, but UI widgets are only touched on the
-main thread. Cancellation is checked cooperatively between passes.
+Generation runs on a dedicated `QThread` off the Qt UI thread, and UI widgets
+are touched strictly on the main thread. Cooperative cancellation is checked
+both between passes and inside long `TileRunner` / cave loops via
+`cancellation.check_cancelled()`, keeping stop latency well under a second.
 
 ## Extension path
 

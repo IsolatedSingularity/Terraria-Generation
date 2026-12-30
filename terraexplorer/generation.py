@@ -13,6 +13,7 @@ from collections.abc import Callable
 import numpy as np
 import numpy.typing as npt
 
+from terraexplorer.cancellation import check_cancelled
 from terraexplorer.config import Evil, WorldScale
 from terraexplorer.geometry import smooth_noise_1d, stamp_ellipse, stamp_walk, surface_candidates
 from terraexplorer.model import GeneratedWorld, StructureMarker
@@ -269,6 +270,7 @@ def _carve_walks(
     drift_y: float = 0.2,
 ) -> None:
     for _ in range(count):
+        check_cancelled()
         stamp_walk(
             world.tiles,
             rng,
@@ -324,6 +326,7 @@ def _inject_walks(
     replace: tuple[Tile, ...],
 ) -> None:
     for _ in range(count):
+        check_cancelled()
         stamp_walk(
             world.tiles,
             rng,
@@ -1745,6 +1748,7 @@ def settle_liquids(world: GeneratedWorld, rng: np.random.Generator) -> None:
     del rng
     height, _ = world.shape
     for _ in range(4):
+        check_cancelled()
         moved = False
         for y in range(height - 2, -1, -1):
             falling = (

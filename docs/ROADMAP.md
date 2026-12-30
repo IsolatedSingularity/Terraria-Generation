@@ -117,32 +117,35 @@ This roadmap converts TerraExplorer from an educational approximation with proto
 
 ---
 
-## Phase 3 — TerraExplorer Desktop Studio Overhaul (PySide6 / Qt)
+## Phase 3 — TerraExplorer Desktop Studio Overhaul (PySide6 / Qt) ✅
+
+**Status:** Completed and verified.
 
 **Goal:** Rebuild TerraExplorer's GUI into a crisp, high-craft scientific world-exploration studio designed around a 3.5:1 panoramic Terraria world with zero wasted void space.
 
 ### Deliverables
-- [ ] **PySide6 / Qt architecture (`terraexplorer/ui/` or `gui.py`, optional extra or standard desktop dep + updated `packaging/terraexplorer.spec`):**
+- [x] **PySide6 / Qt architecture (`terraexplorer/ui/` + `terraexplorer/gui.py`, `[gui]` optional extra included in `[dev]`/`[build]`, updated `packaging/terraexplorer.spec` & `scripts/build_windows.ps1`):**
   - **Dual-viewport widescreen layout (eliminates dead space):**
-    - Top **full-width panoramic overview minimap** at true `3.5:1` aspect ratio with interactive draggable camera box and clickable landmark markers (*Spawn, Dungeon, Jungle Temple, Aether, Living Trees, Floating Islands, Pyramid, Underworld*).
-    - Primary **hardware-accelerated `QGraphicsView` / OpenGL-ready detail viewport** centered at crisp `1:1` / `2×` zoom with cursor-anchored smooth mousewheel zoom, click-and-drag pan, and instant landmark jump pills.
+    - Top **full-width panoramic overview minimap** (`terraexplorer/ui/minimap.py`) at true `3.5:1` aspect ratio with interactive draggable amber camera reticle, dimmed surround, and clickable landmark markers (*Spawn, Dungeon, Jungle Temple, Aether, Living Trees, Floating Islands, Pyramid, Underworld*).
+    - Primary **`QGraphicsView` detail viewport** (`terraexplorer/ui/viewport.py`) centered at crisp `2.5×` zoom with cursor-anchored smooth mousewheel zoom, click-and-drag pan, debounced world-locked `4 × 4` procedural pixel-art detail rendering (`render_region`), and instant landmark jump pills.
   - **Docked evolution timeline & toggleable drawers:**
-    - Sleek bottom timeline scrubber (Play/Pause/Step, pass name, timing badge, reverse playback) without stealing vertical map space.
-    - Collapsible left Generation Controls sidebar and collapsible right 107-Pass Inspector & Telemetry drawer.
+    - Sleek bottom timeline scrubber (`terraexplorer/ui/timeline.py`) with Play/Pause/Step, pass name, phase, timing badge, and reversible bounce playback without stealing vertical map space.
+    - Collapsible left Generation Controls drawer and collapsible right searchable 107-Pass Inspector & Telemetry drawer (`terraexplorer/ui/panels.py`).
   - **Design craft & taste:**
-    - Cohesive dark obsidian/slate palette (`#0c0f14` base, `#131820` surface, `#1c2330` elevated controls, `1px #242d3d` hairlines, warm amber `#d99b43` reserved strictly for active accent/playhead), clean sans + tabular monospace typography, custom styled scrollbars/combos/sliders, WCAG AA+ contrast everywhere (no broken light-grey comboboxes), and a polished light theme option.
-    - Floating **hover tile HUD** showing live `(x, y)`, tile, wall, biome, liquid amount, and depth layer without needing to click.
-- [ ] **Fix P1 GUI defects (`PRE_IMPLEMENTATION_QA.md`):**
-  - Split-comparison inspection maps left/right halves accurately to Previous vs Current worlds and ignores divider clicks (P1.3).
-  - Export PNG / GIF / NPZ binds strictly to the displayed generated world's exact config/state, never silently regenerating from mutated widgets (P1.2).
-  - Responsive worker cancellation (`QThread` / cooperative cancel check inside slow passes) + live memory/timing telemetry (P1.8).
-- [ ] **Headless/automated Qt screenshot capture (`scripts/capture_gui.py`):** deterministic offscreen or desktop capture framing the studio at `1440 × 860` with zero dead void.
+    - Cohesive dark obsidian/slate palette (`#0c0f14` base, `#131820` surface, `#1c2330` elevated controls, `1px #242d3d` hairlines, warm amber `#d99b43` accent) + polished light theme option (`terraexplorer/ui/theme.py`), custom vector-drawn checkboxes and combobox chevrons, tabular monospace readouts, and WCAG AA+ contrast everywhere.
+    - Floating **hover tile HUD** showing live `(x, y)`, tile swatch/name, wall, biome, liquid amount, and depth layer without needing to click (with click-to-pin support).
+- [x] **Fix P1 GUI defects (`PRE_IMPLEMENTATION_QA.md`):**
+  - Split-comparison inspection maps left/right halves accurately to Previous vs Current worlds (including mismatched Preview vs Small scales) and cleanly handles divider hits (P1.3).
+  - Export PNG / GIF / NPZ / JSON binds strictly to the displayed generated world's exact config/state, never silently regenerating from mutated widgets, with an `Unapplied edits` badge when controls diverge (P1.2).
+  - Explicit metadata-only Difficulty labeling in controls and tooltips (P1.4).
+  - Responsive worker cancellation (`QThread` + cooperative `cancellation.check_cancelled()` inside slow `TileRunner` / cave passes, `< 1 ms` mid-pass stop latency) + live process RSS and timing telemetry (P1.8).
+- [x] **Headless/automated Qt screenshot capture (`scripts/capture_gui.py`):** deterministic offscreen PySide6 capture framing the studio at `1440 × 860` with zero dead void (`docs/media/gui.png`).
 
 ### Phase 3 Testing & QA Gate
-- **Automated Qt GUI tests (`pytest-qt` or offscreen `QT_QPA_PLATFORM=offscreen`):** test startup, generation completion, worker cancellation, minimap-to-detail viewport sync, hover/click coordinate mapping in single and split-comparison modes (including Preview vs Small), export state binding after control edits, and theme toggle.
-- **Visual QA inspection:** render and visually inspect light + dark GUI captures at `1440 × 860` and `1280 × 720` to verify zero clipped labels, zero dead void, crisp contrast, and clean alignment.
-- **Packaging smoke test (P1.7):** build Windows executable via PyInstaller and run an automated launch/generate/export/close smoke check.
-- **Full CI gates:** `ruff`, `mypy`, `pytest` green on Windows and Ubuntu.
+- **Automated Qt GUI tests (`tests/test_gui.py`, `QT_QPA_PLATFORM=offscreen`):** 9 tests covering startup/theme toggle, full generation lifecycle & telemetry, cooperative cancellation & repeated runs, minimap-to-detail sync & landmark jumps, hover/click coordinate mapping in single and split-comparison modes (including Preview vs Small & divider exclusion), strict export state binding after control edits, non-ASCII/error export paths, and evolution timeline/inspector controls.
+- **Visual QA inspection:** rendered and visually inspected Dark + Light studio captures at `1440 × 860` and `1280 × 720` confirming zero clipped labels, zero dead void, crisp contrast, vector checkmarks/chevrons, and clean alignment.
+- **Packaging smoke test (P1.7):** built `dist/TerraExplorer.exe` (`56.57 MiB`) via PyInstaller and verified automated `--smoke-test` launch/generate/export/close (exit code 0, producing PNG, NPZ, JSON).
+- **Full CI gates:** `ruff format --check`, `ruff check`, `mypy terraexplorer` (0 errors across 33 files), `uv build` wheel/sdist hygiene, and full `pytest --cov=terraexplorer` (**135 passed, 91.17% total coverage**, with Ubuntu offscreen Qt runtime libs configured in `.github/workflows/ci.yml`).
 
 ---
 

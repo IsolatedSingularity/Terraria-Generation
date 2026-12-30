@@ -8,6 +8,8 @@ from terraexplorer.config import WorldConfig
 from terraexplorer.model import GeneratedWorld, LayerDepths
 from terraexplorer.pipeline import generate_world
 from terraexplorer.render import (
+    render_overview,
+    render_region,
     render_world,
     save_generation_gif,
     save_npz,
@@ -119,3 +121,17 @@ def test_procedural_subtile_pixel_art_and_cave_ambient_occlusion() -> None:
     cave_edge_luma = float(flat[11, 14].mean())
     deep_interior_luma = float(flat[11, 20].mean())
     assert cave_edge_luma > deep_interior_luma
+
+
+def test_render_region_is_spatially_invariant_and_overview_preserves_aspect() -> None:
+    world = generate_world(WorldConfig(seed="region-invariance"))
+    full = np.asarray(render_world(world, scale=4, markers=False, layer_lines=False))
+    sub = np.asarray(
+        render_region(world, 36, 18, 124, 96, scale=4, markers=False, layer_lines=False)
+    )
+    expected = full[18 * 4 : 96 * 4, 36 * 4 : 124 * 4]
+    assert sub.shape == expected.shape
+    assert int(np.abs(sub.astype(int) - expected.astype(int)).max()) <= 1
+
+    overview = render_overview(world, max_width=1400, markers=True)
+    assert abs(overview.width / overview.height - world.shape[1] / world.shape[0]) < 0.02

@@ -10,15 +10,18 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from terraexplorer.cancellation import (
+    GenerationCancelledError as GenerationCancelledError,
+)
+from terraexplorer.cancellation import (
+    cancellation_scope,
+    check_cancelled,
+)
 from terraexplorer.config import WorldConfig, WorldScale
 from terraexplorer.generation import PASS_HANDLERS, apply_hardmode, final_cleanup
 from terraexplorer.model import GeneratedWorld, PassResult
 from terraexplorer.passes import PASS_SPECS, PassSpec, Phase
 from terraexplorer.source_generation import SMALL_HANDLERS
-
-
-class GenerationCancelledError(RuntimeError):
-    """Raised when a caller cancels a running pipeline."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,93 +61,96 @@ class TerraExplorerPipeline:
         started = time.perf_counter()
         total = len(self.specs) + int(config.hardmode)
 
-        for completed, spec in enumerate(self.specs):
-            if cancel is not None and cancel.is_set():
-                raise GenerationCancelledError("World generation was cancelled")
-            if progress is not None:
-                progress(PassEvent(spec, total, completed, completed / total, False))
+        with cancellation_scope(cancel):
+            for completed, spec in enumerate(self.specs):
+                check_cancelled()
+                if progress is not None:
+                    progress(PassEvent(spec, total, completed, completed / total, False))
 
-            pass_started = time.perf_counter()
-            phase_enabled = (
-                spec.phase is Phase.TERRAIN
-                or config.enabled_phases is None
-                or spec.phase.value in config.enabled_phases
-            )
-            handler = PASS_HANDLERS.get(spec.handler or "", None) if phase_enabled else None
-            if phase_enabled and config.scale is WorldScale.SMALL:
-                handler = SMALL_HANDLERS.get(spec.handler or "", handler)
-            if handler is not None:
-                handler(world, _rng_for(config.seed_value, spec.name))
-            elapsed_ms = (time.perf_counter() - pass_started) * 1000.0
-            world.pass_results.append(
-                PassResult(
-                    index=spec.index,
-                    name=spec.name,
-                    phase=spec.phase.value,
-                    fidelity=spec.fidelity.value,
-                    elapsed_ms=elapsed_ms,
-                    note=(
-                        "Pass retained for order/documentation; no distinct grid mutation."
-                        if spec.handler is None
-                        else ""
-                    ),
+                pass_started = time.perf_counter()
+                phase_enabled = (
+                    spec.phase is Phase.TERRAIN
+                    or config.enabled_phases is None
+                    or spec.phase.value in config.enabled_phases
                 )
-            )
-            if not phase_enabled:
-                world.pass_results[-1].note = "Pass disabled by the selected phase controls."
-            if snapshot is not None:
-                snapshot(spec, world)
-            if progress is not None:
-                progress(
-                    PassEvent(
-                        spec,
-                        total,
-                        completed + 1,
-                        (completed + 1) / total,
-                        True,
+                handler = PASS_HANDLERS.get(spec.handler or "", None) if phase_enabled else None
+                if phase_enabled and config.scale is WorldScale.SMALL:
+                    handler = SMALL_HANDLERS.get(spec.handler or "", handler)
+                if handler is not None:
+                    handler(world, _rng_for(config.seed_value, spec.name))
+                check_cancelled()
+                elapsed_ms = (time.perf_counter() - pass_started) * 1000.0
+                world.pass_results.append(
+                    PassResult(
+                        index=spec.index,
+                        name=spec.name,
+                        phase=spec.phase.value,
+                        fidelity=spec.fidelity.value,
+                        elapsed_ms=elapsed_ms,
+                        note=(
+                            "Pass retained for order/documentation; no distinct grid mutation."
+                            if spec.handler is None
+                            else ""
+                        ),
+                    )
+                )
+                if not phase_enabled:
+                    world.pass_results[-1].note = "Pass disabled by the selected phase controls."
+                if snapshot is not None:
+                    snapshot(spec, world)
+                check_cancelled()
+                if progress is not None:
+                    progress(
+                        PassEvent(
+                            spec,
+                            total,
+                            completed + 1,
+                            (completed + 1) / total,
+                            True,
+                            elapsed_ms,
+                        )
+                    )
+
+            if config.hardmode:
+                check_cancelled()
+                hardmode_spec = PassSpec(
+                    len(self.specs) + 1,
+                    "Hardmode V Transformation",
+                    self.specs[-1].phase,
+                    self.specs[0].fidelity,
+                    "hardmode",
+                    "Post-generation event; not one of the vanilla creation passes.",
+                )
+                if progress is not None:
+                    progress(
+                        PassEvent(
+                            hardmode_spec,
+                            total,
+                            len(self.specs),
+                            len(self.specs) / total,
+                            False,
+                        )
+                    )
+                hardmode_started = time.perf_counter()
+                apply_hardmode(world, _rng_for(config.seed_value, "Hardmode V Transformation"))
+                check_cancelled()
+                final_cleanup(world, _rng_for(config.seed_value, "Hardmode Final Cleanup"))
+                check_cancelled()
+                elapsed_ms = (time.perf_counter() - hardmode_started) * 1000.0
+                world.pass_results.append(
+                    PassResult(
+                        hardmode_spec.index,
+                        hardmode_spec.name,
+                        hardmode_spec.phase.value,
+                        "modeled",
                         elapsed_ms,
+                        note=hardmode_spec.note,
                     )
                 )
-
-        if config.hardmode:
-            if cancel is not None and cancel.is_set():
-                raise GenerationCancelledError("World generation was cancelled")
-            hardmode_spec = PassSpec(
-                len(self.specs) + 1,
-                "Hardmode V Transformation",
-                self.specs[-1].phase,
-                self.specs[0].fidelity,
-                "hardmode",
-                "Post-generation event; not one of the vanilla creation passes.",
-            )
-            if progress is not None:
-                progress(
-                    PassEvent(
-                        hardmode_spec,
-                        total,
-                        len(self.specs),
-                        len(self.specs) / total,
-                        False,
-                    )
-                )
-            hardmode_started = time.perf_counter()
-            apply_hardmode(world, _rng_for(config.seed_value, "Hardmode V Transformation"))
-            final_cleanup(world, _rng_for(config.seed_value, "Hardmode Final Cleanup"))
-            elapsed_ms = (time.perf_counter() - hardmode_started) * 1000.0
-            world.pass_results.append(
-                PassResult(
-                    hardmode_spec.index,
-                    hardmode_spec.name,
-                    hardmode_spec.phase.value,
-                    "modeled",
-                    elapsed_ms,
-                    note=hardmode_spec.note,
-                )
-            )
-            if snapshot is not None:
-                snapshot(hardmode_spec, world)
-            if progress is not None:
-                progress(PassEvent(hardmode_spec, total, total, 1.0, True, elapsed_ms))
+                if snapshot is not None:
+                    snapshot(hardmode_spec, world)
+                if progress is not None:
+                    progress(PassEvent(hardmode_spec, total, total, 1.0, True, elapsed_ms))
 
         world.metadata["generation_seconds"] = time.perf_counter() - started
         world.metadata["pass_count"] = len(self.specs)

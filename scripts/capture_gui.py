@@ -1,84 +1,136 @@
-"""Capture the real Tk desktop window for README documentation."""
+"""Deterministic offscreen (or live) PySide6 studio capture for README and QA."""
 
 from __future__ import annotations
 
-import ctypes
-import ctypes.wintypes
+import argparse
+import os
 import sys
-import time
-import tkinter as tk
 from pathlib import Path
 
-from PIL import ImageGrab
-
-from terraexplorer.gui import TerraExplorerApp
+from terraexplorer.config import WorldConfig, WorldScale
 
 
-def main() -> None:
-    if sys.platform == "win32":
-        try:
-            ctypes.windll.shcore.SetProcessDpiAwareness(1)  # type: ignore[attr-defined]
-        except (AttributeError, OSError):
-            ctypes.windll.user32.SetProcessDPIAware()  # type: ignore[attr-defined]
-    root = tk.Tk()
-    app = TerraExplorerApp(root)
-    width = min(1500, root.winfo_screenwidth() - 40)
-    height = min(820, root.winfo_screenheight() - 90)
-    root.geometry(f"{width}x{height}+10+10")
-    root.attributes("-topmost", True)
-    root.lift()
-    root.focus_force()
-    output = Path(__file__).resolve().parents[1] / "docs" / "media" / "gui.png"
-    started = time.monotonic()
-    captured = False
+def capture_studio(
+    output: Path,
+    *,
+    width: int = 1440,
+    height: int = 860,
+    theme: str = "dark",
+    scale: WorldScale = WorldScale.SMALL,
+    seed: str = "TerraExplorer",
+    landmark: str | None = None,
+    zoom: float | None = None,
+    offscreen: bool = True,
+) -> Path:
+    """Render the complete PySide6 desktop studio deterministically to ``output``."""
 
-    def capture() -> None:
-        nonlocal captured
-        app._position_panes()
-        app.footer.tkraise()
-        root.update_idletasks()
-        if sys.platform == "win32":
-            rect = ctypes.wintypes.RECT()
-            hwnd = ctypes.windll.user32.GetAncestor(root.winfo_id(), 2)  # type: ignore[attr-defined]
-            ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect))  # type: ignore[attr-defined]
-            # Visible frame bounds exclude the transparent resize border,
-            # which otherwise captures strips of unrelated desktop content.
-            ctypes.windll.dwmapi.DwmGetWindowAttribute(  # type: ignore[attr-defined]
-                hwnd, 9, ctypes.byref(rect), ctypes.sizeof(rect)
-            )
-            left, top, right, bottom = rect.left, rect.top, rect.right, rect.bottom
+    if offscreen:
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
+    from terraexplorer.ui.theme import ThemeMode, configure_offscreen_fonts
+
+    configure_offscreen_fonts()
+    from PySide6 import QtCore, QtWidgets
+
+    from terraexplorer.ui.window import TerraExplorerWindow
+
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        app = QtWidgets.QApplication(sys.argv[:1])
+
+    window = TerraExplorerWindow(
+        auto_generate=False,
+        initial_scale=scale,
+        theme=ThemeMode(theme),
+    )
+    window.resize(width, height)
+    window.controls.seed_edit.setText(seed)
+    window.show()
+    app.processEvents()
+
+    captured = [False]
+    failure: list[str] = []
+
+    def on_finished(world) -> None:
+        if landmark:
+            window.jump_to_landmark(landmark)
+        if zoom is not None:
+            window.detail_view.set_zoom(zoom)
+        window._balance_minimap_height()
+        app.processEvents()
+        window.detail_view.refresh_subtile_detail_now()
+        # Probe a live surface/ground tile so the floating HUD shows real telemetry.
+        cx = world.shape[1] // 2
+        surf_y = int(world.surface[cx])
+        probe = window.probe_scene_point(float(cx) + 0.5, float(surf_y) + 0.5)
+        window.detail_view.hud.show_probe(probe, pinned=False)
+        window.detail_view._position_hud()
+        app.processEvents()
+
+        output.parent.mkdir(parents=True, exist_ok=True)
+        pixmap = window.grab()
+        if not pixmap.save(str(output), "PNG"):
+            failure.append(f"Qt failed to write screenshot to {output}")
         else:
-            left = root.winfo_rootx()
-            top = root.winfo_rooty()
-            right = left + root.winfo_width()
-            bottom = top + root.winfo_height()
-        if not (
-            0 <= left < right <= root.winfo_screenwidth()
-            and 0 <= top < bottom <= root.winfo_screenheight()
-        ):
-            root.destroy()
-            raise RuntimeError("Window would be clipped by the desktop; screenshot not saved")
-        ImageGrab.grab((left, top, right, bottom), all_screens=True).save(output, optimize=True)
-        captured = True
-        root.destroy()
+            captured[0] = True
+        window.close()
+        app.quit()
 
-    def frame_world() -> None:
-        if app.current_world is not None and app.worker is not None and not app.worker.is_alive():
-            app._fit()
-            app._center_view()
-            root.after(1000, capture)
-        elif time.monotonic() - started < 180:
-            root.after(250, frame_world)
-        else:
-            root.destroy()
-            raise RuntimeError("Generation did not complete; screenshot not saved")
+    def on_failed(message: str) -> None:
+        failure.append(message)
+        window.close()
+        app.quit()
 
-    root.after(1000, frame_world)
-    root.mainloop()
-    if not captured:
-        raise RuntimeError("No completed GUI capture was produced")
-    print(f"Captured {output}")
+    window.generation_finished.connect(on_finished)
+    window.generation_failed.connect(on_failed)
+    window.generate(WorldConfig(seed=seed, scale=scale))
+    QtCore.QTimer.singleShot(180_000, app.quit)
+    app.exec()
+
+    if failure:
+        raise RuntimeError(failure[0])
+    if not captured[0]:
+        raise RuntimeError("Studio capture timed out before generation completed")
+    return output
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Capture TerraExplorer PySide6 studio screenshot.")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "docs" / "media" / "gui.png",
+    )
+    parser.add_argument("--width", type=int, default=1440)
+    parser.add_argument("--height", type=int, default=860)
+    parser.add_argument("--theme", choices=("dark", "light"), default="dark")
+    parser.add_argument(
+        "--scale",
+        choices=[item.value for item in WorldScale],
+        default=WorldScale.SMALL.value,
+    )
+    parser.add_argument("--seed", default="TerraExplorer")
+    parser.add_argument("--landmark", default=None)
+    parser.add_argument("--zoom", type=float, default=None)
+    parser.add_argument(
+        "--live", action="store_true", help="Use live desktop QPA instead of offscreen"
+    )
+    args = parser.parse_args(argv)
+
+    saved = capture_studio(
+        args.output,
+        width=args.width,
+        height=args.height,
+        theme=args.theme,
+        scale=WorldScale(args.scale),
+        seed=args.seed,
+        landmark=args.landmark,
+        zoom=args.zoom,
+        offscreen=not args.live,
+    )
+    print(f"Captured {saved}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

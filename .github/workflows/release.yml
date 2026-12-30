@@ -18,9 +18,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - name: Build TerraExplorer.exe
+      - name: Build and smoke-test TerraExplorer.exe
         shell: pwsh
-        run: ./scripts/build_windows.ps1
+        run: ./scripts/build_windows.ps1 -SmokeTest
       - name: Verify executable
         shell: pwsh
         run: |
