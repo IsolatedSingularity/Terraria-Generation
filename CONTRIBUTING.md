@@ -19,14 +19,20 @@ large visualization dependencies belong in the `legacy` optional extra.
 
 ## Generation changes
 
-- Add or change a handler in `terraexplorer/generation.py`.
-- Register it in `terraexplorer/passes.py` with an honest `modeled`,
+- Add or change baseline handlers in `terraexplorer/generation.py`, or add
+  source-backed Terraria 1.4.5.7 Small-world overrides in
+  `terraexplorer/source_generation.py`.
+- Register passes in `terraexplorer/passes.py` with an honest `modeled`,
   `approximated`, or `documented` label.
-- Consume only the RNG passed to the handler. Do not use global NumPy/Python
-  random state.
+- Keep RNG deterministic and local: default handlers consume only the RNG
+  passed by the pipeline, while source-backed Small handlers (`terrain`,
+  `dungeon`, `jungle_temple`, `living_trees`) intentionally reset a local
+  `UnifiedRandom(int32(world.config.seed_value))` stream. Never touch global
+  NumPy or Python random state.
 - Keep tile, wall, liquid, and biome data in their separate arrays.
 - Add deterministic tests for the visible invariant, not one exact screenshot.
-- Update `docs/FIDELITY.md` when a pass status changes.
+- Update `docs/FIDELITY.md` and `docs/ARCHITECTURE.md` when pass status or
+  ownership boundaries change.
 
 ## Visual and branding changes
 

@@ -206,7 +206,7 @@ def simulate_biome_containment(
     """Run a controlled infection experiment with separate source sampling rates.
 
     Conversion attempts use Terraria's three-tile neighborhood. The interventions
-    use the 1.4.5.6 Sunflower and Chlorophyte proximity rules. Iterations remain
+    use the 1.4.5.7 Sunflower and Chlorophyte proximity rules. Iterations remain
     educational batches, not claims of tick-for-tick source parity.
     """
 

@@ -17,15 +17,19 @@ All notable project changes are documented here. This project follows
   studies, each using a distinct hazard layout and intervention.
 - Reworked World Layers with five named layers, a light grid, render-only
   vertical exaggeration, complete world features, and depth-only subtitles.
-- Replaced the landscape, cave, and ore diagnostics with a mechanical viridis
-  Spawn Heat Map that accounts for valid standing space, depth, biome, light,
-  spawn safety, NPC housing, Peace Candle, and Sunflower suppression.
+- Replaced the landscape, cave, and ore diagnostics with a viridis Spawn Heat
+  Map measuring conditional ground-candidate column mass (2×3 floor clearance,
+  103-tile downward search cap, and lava/deep-liquid exclusions; no fabricated
+  biome/light/housing multipliers).
 - Added bounded Glowing Mushroom, Granite, Marble, Hive, and Underground Ocean
   markers; modeled the one-in-three Dungeon-side water-filled Ocean cave; and
-  made public wiki mechanics authoritative over conflicting supplied visuals.
-- Integrated the root Information screenshots into a permanent traceable
-  reference atlas, modeled long abandoned minecart tracks in `Micro Biomes`,
-  and corrected biome spread distance, surface weighting, and competing fronts.
+  made the pinned local 1.4.5.7 corpus and public wiki rules authoritative over
+  conflicting reference visuals.
+- Consolidated legacy research archives (`Engine/`, `Code/`, `Advanced/`,
+  `Plots/`, `References/`) under `archive/legacy/`, removed the deprecated
+  `terraforge` compatibility wrapper, moved Terraria gameplay screenshots out of
+  tracked git into ignored `local_references/screenshots/`, and added
+  `docs/ROADMAP.md` and `docs/fidelity/README.md`.
 - Replaced the same-seed static comparison with three full-width Idle World
   Evolution animations using distinct seeds and unchecked Corruption, Crimson,
   and Corruption-versus-Hallow scenarios.

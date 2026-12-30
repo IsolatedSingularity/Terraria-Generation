@@ -5,9 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import platform
-import statistics
-import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -18,12 +15,10 @@ from scripts.media_views import crop_world, detail, overview
 from terraexplorer.config import Evil, WorldConfig, WorldScale
 from terraexplorer.generation import advance_biome_spread, apply_hardmode
 from terraexplorer.model import GeneratedWorld, StructureMarker
-from terraexplorer.passes import PASS_SPECS, Fidelity
 from terraexplorer.pipeline import TerraExplorerPipeline, generate_world
 from terraexplorer.render import GENERATION_MILESTONES, add_title_bar, render_world
-from terraexplorer.simulations import simulate_catastrophe_chain
 from terraexplorer.spawn_opportunity import ground_candidate_mass
-from terraexplorer.tiles import TILE_STYLES, Biome, Liquid, Tile, Wall
+from terraexplorer.tiles import Biome, Liquid, Tile, Wall
 
 ROOT = Path(__file__).resolve().parents[1]
 MEDIA = ROOT / "docs" / "media"
@@ -62,7 +57,6 @@ def build_icon() -> None:
     logo = Image.open(ASSETS / "terraexplorer_logo.png").convert("RGBA")
     logo.thumbnail((512, 512), Image.Resampling.LANCZOS)
     logo.save(ASSETS / "terraexplorer_logo.png", optimize=True)
-    logo.save(MEDIA / "terraexplorer_logo.png", optimize=True)
 
     pixels = np.asarray(logo).copy()
     height, width = pixels.shape[:2]
@@ -118,9 +112,6 @@ def build_icon() -> None:
     logo.save(
         ASSETS / "terraexplorer.ico",
         sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
-    )
-    logo.resize((256, 256), Image.Resampling.LANCZOS).save(
-        MEDIA / "terraexplorer_icon.png", optimize=True
     )
 
 
@@ -510,18 +501,6 @@ _HAZARD_TILES = {
     Biome.CRIMSON: (Tile.CRIMSTONE, Tile.CRIMSON_GRASS),
     Biome.HALLOW: (Tile.PEARLSTONE, Tile.HALLOW_GRASS),
 }
-_HAZARD_HOSTS = (
-    Tile.DIRT,
-    Tile.STONE,
-    Tile.GRASS,
-    Tile.SAND,
-    Tile.HARDENED_SAND,
-    Tile.SANDSTONE,
-    Tile.ICE,
-    Tile.SNOW,
-    Tile.MUD,
-    Tile.JUNGLE_GRASS,
-)
 
 
 def _clear_media_hazards(world: GeneratedWorld) -> None:
@@ -533,29 +512,6 @@ def _clear_media_hazards(world: GeneratedWorld) -> None:
     world.tiles[stone_hazards] = Tile.STONE
     world.tiles[grass_hazards] = Tile.GRASS
     world.biomes[np.isin(world.biomes, tuple(_HAZARD_TILES))] = Biome.FOREST
-
-
-def _paint_hazard_ellipse(
-    world: GeneratedWorld,
-    biome: Biome,
-    center_x: int,
-    center_y: int,
-    radius_x: int,
-    radius_y: int,
-) -> None:
-    y0 = max(0, center_y - radius_y)
-    y1 = min(world.shape[0], center_y + radius_y + 1)
-    x0 = max(0, center_x - radius_x)
-    x1 = min(world.shape[1], center_x + radius_x + 1)
-    yy, xx = np.ogrid[y0:y1, x0:x1]
-    ellipse = ((xx - center_x) / radius_x) ** 2 + ((yy - center_y) / radius_y) ** 2 <= 1.0
-    local = world.tiles[y0:y1, x0:x1]
-    vulnerable = ellipse & np.isin(local, _HAZARD_HOSTS)
-    stone, grass = _HAZARD_TILES[biome]
-    grassy = vulnerable & np.isin(local, (Tile.GRASS, Tile.JUNGLE_GRASS))
-    local[vulnerable & ~grassy] = stone
-    local[grassy] = grass
-    world.biomes[y0:y1, x0:x1][vulnerable] = biome
 
 
 def _seed_media_hazards(world: GeneratedWorld, scenario: str) -> tuple[Biome, ...]:
@@ -890,94 +846,6 @@ def _best_subject_crop(
     return best_position[0], best_position[1], best_score, best_position[2]
 
 
-def build_spread_animation() -> None:
-    config = WorldConfig(seed="The World Breathes", evil=Evil.CORRUPTION)
-    world = generate_world(config)
-    frames: list[Image.Image] = []
-
-    def capture(title: str, subtitle: str) -> None:
-        frames.append(
-            add_title_bar(
-                render_world(world, scale=4, markers=True),
-                title,
-                subtitle,
-            )
-        )
-
-    capture("Pre-Hardmode", "evil pockets established during world creation")
-    rng = np.random.default_rng(config.seed_value ^ 0x5EED5EED)
-    for cycle in range(1, 4):
-        advance_biome_spread(world, rng, iterations=3)
-        capture("Natural spread", f"growth cycle {cycle}")
-    apply_hardmode(world, rng)
-    capture("Hardmode V", "Hallow and evil break through the Caverns")
-    for cycle in range(1, 5):
-        advance_biome_spread(world, rng, iterations=4)
-        capture("Hardmode spread", f"growth cycle {cycle}")
-
-    frames[0].save(
-        MEDIA / "biome_spread.gif",
-        save_all=True,
-        append_images=frames[1:],
-        duration=[700] * (len(frames) - 1) + [1800],
-        loop=0,
-        optimize=True,
-        disposal=2,
-    )
-
-
-def build_catastrophe_animation() -> None:
-    world = generate_world(WorldConfig(seed="Catastrophe Laboratory", evil=Evil.CRIMSON))
-    simulation_steps = 30
-    result = simulate_catastrophe_chain(world, seed=20260802, steps=simulation_steps)
-    crop_width, crop_height, scale = 104, 92, 4
-    left = int(np.clip(result.impact_x - crop_width // 2, 0, world.shape[1] - crop_width))
-    top = int(np.clip(result.impact_y - 8, 0, world.shape[0] - crop_height))
-    frames: list[Image.Image] = []
-    for index, state in enumerate(result.frames):
-        image = render_world(
-            state,
-            scale=scale,
-            markers=False,
-        ).crop(
-            (
-                left * scale,
-                top * scale,
-                (left + crop_width) * scale,
-                (top + crop_height) * scale,
-            )
-        )
-        if index == 0:
-            title = "NATURAL CAVERN CROSS-SECTION"
-            subtitle = "generated Preview geology | four connected cave pools"
-        elif index == 1:
-            title = "METEOR IMPACT"
-            subtitle = "protected-site selection, crater, and Meteorite rim"
-        else:
-            title = "CHAIN REACTION"
-            captured_step = (index - 1) * max(1, simulation_steps // 6)
-            products = sum(
-                np.count_nonzero(state.tiles == tile)
-                for tile in (
-                    Tile.OBSIDIAN,
-                    Tile.HONEY_BLOCK,
-                    Tile.CRISPY_HONEY_BLOCK,
-                    Tile.AETHERIUM,
-                )
-            )
-            subtitle = f"liquid step {captured_step} | {products:,} contact tiles"
-        frames.append(add_title_bar(image, title, subtitle))
-    frames[0].save(
-        MEDIA / "catastrophe_chain.gif",
-        save_all=True,
-        append_images=frames[1:],
-        duration=[520] * (len(frames) - 1) + [1800],
-        loop=0,
-        optimize=True,
-        disposal=2,
-    )
-
-
 def _card_grid(cards: list[Image.Image], columns: int = 2) -> Image.Image:
     gap = 8
     rows = math.ceil(len(cards) / columns)
@@ -993,133 +861,6 @@ def _card_grid(cards: list[Image.Image], columns: int = 2) -> Image.Image:
             ((index % columns) * (card_width + gap), (index // columns) * (card_height + gap)),
         )
     return canvas
-
-
-def _preview_crop_card(
-    world: GeneratedWorld,
-    center_x: int,
-    center_y: int,
-    title: str,
-    subtitle: str,
-    *,
-    crop_width: int = 108,
-    crop_height: int = 55,
-    scale: int = 4,
-) -> Image.Image:
-    left = int(np.clip(center_x - crop_width // 2, 0, world.shape[1] - crop_width))
-    top = int(np.clip(center_y - crop_height // 2, 0, world.shape[0] - crop_height))
-    image = render_world(world, scale=scale, markers=False).crop(
-        (
-            left * scale,
-            top * scale,
-            (left + crop_width) * scale,
-            (top + crop_height) * scale,
-        )
-    )
-    return add_title_bar(image, title, f"Preview world | {subtitle}")
-
-
-def build_surface_diagnostic() -> None:
-    cards = []
-    studies = (
-        ("Caldera Crown", Evil.CORRUPTION, "Corruption | Snow east, Jungle west"),
-        ("Amber Ruin", Evil.CRIMSON, "Crimson | Snow west, Jungle east"),
-        ("Lava Psalm", Evil.CRIMSON, "Crimson | low central basin and east Snow"),
-        ("Emerald Hunger", Evil.CORRUPTION, "Corruption | high west and east Jungle"),
-    )
-    for seed, evil, subtitle in studies:
-        world = generate_world(WorldConfig(seed=seed, evil=evil))
-        cards.append(
-            add_title_bar(
-                render_world(world, scale=2, markers=False),
-                seed.upper(),
-                subtitle,
-            )
-        )
-    _card_grid(cards).save(MEDIA / "surface_profiles.png", optimize=True)
-
-
-def build_cave_diagnostic() -> None:
-    world = generate_world(WorldConfig(seed="Cave Landscape Study", evil=Evil.CORRUPTION))
-    underground_y = (world.layers.world_surface + world.layers.rock_layer) // 2
-    cavern_y = (world.layers.rock_layer + world.layers.underworld) // 2
-    studies = (
-        (
-            int(world.metadata["spawn_x"]),
-            int(world.surface[int(world.metadata["spawn_x"])]) + 15,
-            "SURFACE CAVES",
-            "straight and zig-zag openings",
-        ),
-        (
-            int(world.metadata["snow_x"]),
-            underground_y,
-            "SNOW TRAPEZOID",
-            "Snow above Ice with smaller tunnels",
-        ),
-        (
-            int(world.metadata["desert_x"]),
-            underground_y + 8,
-            "UNDERGROUND DESERT",
-            "oval hardened-sand ant-hive caves",
-        ),
-        (
-            int(world.metadata["jungle_x"]),
-            cavern_y,
-            "JUNGLE CAVERNS",
-            "Mud, Jungle Grass, and larger rock-layer voids",
-        ),
-    )
-    cards = [
-        _preview_crop_card(world, center_x, center_y, title, subtitle)
-        for center_x, center_y, title, subtitle in studies
-    ]
-    _card_grid(cards).save(MEDIA / "cave_density.png", optimize=True)
-
-
-def build_ore_diagnostic() -> None:
-    world = generate_world(WorldConfig(seed="Ore Landscape Study"))
-    scale = 8
-    world_image = render_world(world, scale=scale, markers=False)
-    cards: list[Image.Image] = []
-    crop_width, crop_height = 48, 34
-    for ore in world.metadata["selected_ore_ids"]:
-        tile = Tile(int(ore))
-        positions = _largest_connected_component(world.tiles == tile)
-        if not len(positions):
-            continue
-        target_y = round(float(positions[:, 0].mean()))
-        target_x = round(float(positions[:, 1].mean()))
-        left = int(np.clip(target_x - crop_width // 2, 0, world.shape[1] - crop_width))
-        top = int(np.clip(target_y - crop_height // 2, 0, world.shape[0] - crop_height))
-        crop = world_image.crop(
-            (
-                left * scale,
-                top * scale,
-                (left + crop_width) * scale,
-                (top + crop_height) * scale,
-            )
-        )
-        draw = ImageDraw.Draw(crop)
-        min_y, min_x = positions.min(axis=0)
-        max_y, max_x = positions.max(axis=0)
-        draw.rectangle(
-            (
-                (int(min_x) - left) * scale - 2,
-                (int(min_y) - top) * scale - 2,
-                (int(max_x) - left + 1) * scale + 1,
-                (int(max_y) - top + 1) * scale + 1,
-            ),
-            outline=GOLD,
-            width=2,
-        )
-        cards.append(
-            add_title_bar(
-                crop,
-                f"{TILE_STYLES[tile].name.upper()} VEIN",
-                f"largest cluster {len(positions)} tiles | depth {int(target_y):03d}",
-            )
-        )
-    _card_grid(cards).save(MEDIA / "ore_depth.png", optimize=True)
 
 
 def _largest_connected_component(mask: np.ndarray) -> np.ndarray:
@@ -1151,12 +892,6 @@ def _largest_connected_component(mask: np.ndarray) -> np.ndarray:
         if len(component) > len(largest):
             largest = component
     return np.asarray(largest, dtype=np.int16).reshape(-1, 2)
-
-
-def build_active_diagnostics() -> None:
-    build_surface_diagnostic()
-    build_cave_diagnostic()
-    build_ore_diagnostic()
 
 
 def _depth_name(world: GeneratedWorld, tile_y: int) -> str:
@@ -1338,57 +1073,6 @@ def build_spawn_heatmap() -> None:
             font=font(12),
         )
     canvas.save(MEDIA / "spawn_heatmap.png", optimize=True)
-
-
-def benchmark(scale: WorldScale, iterations: int) -> list[float]:
-    timings = []
-    for index in range(iterations):
-        started = time.perf_counter()
-        generate_world(WorldConfig(seed=f"media-benchmark-{scale.value}-{index}", scale=scale))
-        timings.append(time.perf_counter() - started)
-    return timings
-
-
-def build_performance_chart() -> None:
-    preview = benchmark(WorldScale.PREVIEW, 7)
-    small = benchmark(WorldScale.SMALL, 3)
-    medians = (statistics.median(preview), statistics.median(small))
-    preview_text = f"{medians[0] * 1000:.0f} ms"
-    small_text = f"{medians[1]:.2f} s"
-    world = generate_world(WorldConfig(seed="Generation Benchmark"))
-    canvas = add_title_bar(
-        render_world(world, scale=4, markers=False),
-        "GENERATION BENCHMARK",
-        (
-            f"Preview {preview_text} | Small {small_text} | "
-            f"{platform.system()} Python {platform.python_version()}"
-        ),
-    )
-    canvas.save(MEDIA / "performance.png", optimize=True)
-
-    payload = {
-        "platform": platform.platform(),
-        "python": platform.python_version(),
-        "preview_seconds": preview,
-        "small_seconds": small,
-        "preview_median_seconds": medians[0],
-        "small_median_seconds": medians[1],
-    }
-    (MEDIA / "benchmarks.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
-
-
-def build_fidelity_chart() -> None:
-    counts = {
-        fidelity: sum(spec.fidelity is fidelity for spec in PASS_SPECS) for fidelity in Fidelity
-    }
-    world = generate_world(WorldConfig(seed="Pass Fidelity"))
-    count_text = " | ".join(f"{fidelity.value.title()} {counts[fidelity]}" for fidelity in Fidelity)
-    canvas = add_title_bar(
-        render_world(world, scale=4, markers=False),
-        "107-PASS FIDELITY",
-        f"generated Preview world | {count_text}",
-    )
-    canvas.save(MEDIA / "fidelity.png", optimize=True)
 
 
 def main() -> None:

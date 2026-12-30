@@ -923,7 +923,7 @@ def advance_biome_spread(
 
     Hardmode sources attempt conversion inside the game's three-tile square
     reach. Exposed sources receive two attempts per deeper source, reflecting
-    the 1.4.5.6 overground/underground world-update rates without claiming that
+    the 1.4.5.7 overground/underground world-update rates without claiming that
     one batch iteration equals game time. Sunflowers block nearby conversion;
     Chlorophyte uses its local count-dependent defense against evil only.
     """
@@ -1721,11 +1721,12 @@ def vines(world: GeneratedWorld, rng: np.random.Generator) -> None:
     hanging[:-1] = solid[:-1] & (world.tiles[1:] == Tile.AIR)
     positions = np.argwhere(hanging)
     for y, x in positions[:: max(1, int(_pick(world, 4, 18)))]:
+        y_pos, x_pos = int(y), int(x)
         length = int(_pick(world, 3, 12))
         for step in range(1, length + 1):
-            if y + step >= world.shape[0] or world.tiles[y + step, x] != Tile.AIR:
+            if y_pos + step >= world.shape[0] or world.tiles[y_pos + step, x_pos] != Tile.AIR:
                 break
-            world.tiles[y + step, x] = Tile.VINE
+            world.tiles[y_pos + step, x_pos] = Tile.VINE
 
 
 def flowers(world: GeneratedWorld, rng: np.random.Generator) -> None:
@@ -1855,7 +1856,7 @@ def temple_polish(world: GeneratedWorld, rng: np.random.Generator) -> None:
         count = min(len(candidates), int(_pick(world, 4, 28)))
         chosen = candidates[rng.choice(len(candidates), count, replace=False)]
         world.tiles[y0 + chosen[:, 0] - 1, x0 + chosen[:, 1]] = Tile.TRAP
-        deepest_y, deepest_x = candidates[np.argmax(candidates[:, 0])]
+        deepest_y, deepest_x = (int(v) for v in candidates[int(np.argmax(candidates[:, 0]))])
         world.tiles[y0 + deepest_y - 1, x0 + deepest_x] = Tile.ALTAR
 
 

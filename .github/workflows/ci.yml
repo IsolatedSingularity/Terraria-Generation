@@ -27,9 +27,9 @@ jobs:
           cache: pip
       - run: python -m pip install -e ".[dev]"
       - name: Ruff lint
-        run: ruff check terraexplorer terraforge tests scripts packaging
+        run: ruff check terraexplorer tests scripts packaging
       - name: Ruff format
-        run: ruff format --check terraexplorer terraforge tests scripts packaging
+        run: ruff format --check terraexplorer tests scripts packaging
       - name: Type check
         run: mypy terraexplorer
 
@@ -53,8 +53,6 @@ jobs:
         run: python -m pytest --cov=terraexplorer --cov-report=term-missing --cov-fail-under=75
       - name: CLI smoke test
         run: python -m terraexplorer passes
-      - name: Compatibility CLI smoke test
-        run: python -m terraforge passes
 
   package:
     name: Build Python distributions

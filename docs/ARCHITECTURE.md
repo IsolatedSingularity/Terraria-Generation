@@ -1,22 +1,23 @@
 # TerraExplorer architecture
 
-TerraExplorer is a deterministic grid simulation with three surfaces: Python API,
-CLI, and a native Tk desktop application. All three call the same pipeline and
-renderer.
+TerraExplorer is a deterministic 2D world-generation laboratory with three
+surfaces: Python API, CLI, and desktop GUI. All three drive the same pipeline
+and pixel renderer.
 
 ```mermaid
 flowchart LR
     C["WorldConfig"] --> P["TerraExplorerPipeline"]
     S["107 PassSpec entries"] --> P
-    P --> R["Per-pass Blake2 RNG"]
-    R --> H["Generation handlers"]
+    P --> R["Per-pass Blake2 RNG / UnifiedRandom"]
+    R --> H["generation.py + source_generation.py"]
+    F["terraexplorer/fidelity/* (product primitives)"] --> H
     H --> W["GeneratedWorld"]
     W --> A["Tile / wall / liquid / biome arrays"]
     W --> M["Metadata / structures / timings"]
     A --> V["Pixel renderer"]
     M --> V
     W --> N["NPZ / JSON"]
-    W --> S2["Post-generation simulations"]
+    W --> S2["simulations.py + spawn_opportunity.py"]
     S2 --> A
     V --> G["GUI"]
     V --> L["CLI PNG / GIF"]
@@ -27,24 +28,52 @@ flowchart LR
 | Module | Responsibility |
 |---|---|
 | `config.py` | Immutable settings, dimensions, and stable seed conversion. |
-| `tiles.py` | The only simulation ID registry and visual styles. |
+| `tiles.py` | Simulation ID registry (`Tile`, `Wall`, `Liquid`, `Biome`) and visual styles. |
 | `model.py` | Typed arrays, layer depths, structure markers, pass results. |
-| `passes.py` | Public order, phases, fidelity labels, and handler routing. |
+| `passes.py` | Public 107-step order, phases, fidelity labels, and handler routing. |
 | `geometry.py` | Clipped ellipse and directed-walk primitives. |
-| `generation.py` | Stateless pass handlers that receive world + local RNG. |
-| `pipeline.py` | Ordering, RNG isolation, events, cancellation, snapshots, timing. |
-| `render.py` | Original pixel map, overlays, symbols, and file exporters. |
+| `generation.py` | Baseline pass handlers (used for Preview and non-overridden Small passes) plus `advance_biome_spread` and `apply_hardmode`. |
+| `source_generation.py` | Source-informed Terraria 1.4.5.7 Small-world pass overrides (`SMALL_HANDLERS`) and `hardmode`. |
+| `pipeline.py` | Pass ordering, per-pass RNG dispatch, events, cancellation, snapshots, timing. |
+| `render.py` | Original pixel map, overlays, symbols, and PNG/GIF/NPZ/JSON exporters. |
 | `simulations.py` | Deterministic containment and catastrophe experiments over copied state. |
-| `gui.py` | Tk worker-thread UI over the shared API. |
+| `spawn_opportunity.py` | Source-backed ground-candidate clearance and column-mass analysis. |
+| `gui.py` | Desktop worker-thread UI over the shared API. |
 | `cli.py` | Generate, pass inventory, benchmark, and GUI commands. |
+| `fidelity/` | Shared product primitives **and** Terraria 1.4.5.7 oracle/import tooling (see ownership boundary below). |
+
+## Ownership boundary: `terraexplorer/fidelity/`
+
+`terraexplorer/fidelity/` contains both **active product dependencies** used by
+default Small generation and **standalone oracle/import tooling**:
+
+- **Active product dependencies (imported by `source_generation.py`):**
+  - `fidelity/unified_random.py` (`UnifiedRandom`, `int32`)
+  - `fidelity/living_trees.py` (`LivingTreesReplay`, subclassed by `_ProductTree`)
+  - `fidelity/pass_snapshot.py` (`RAW_DTYPE`)
+  - `fidelity/structures.py` (`components`)
+- **Offline oracle, importer, and replay tooling (never called by procedural generation):**
+  - `fidelity/wld325.py` (lossless format-325 `.wld` decoder)
+  - `fidelity/world.py` (read-only canonical world wrapper)
+  - `fidelity/render.py` (neutral/artistic crop renderer for imported `.wld` files)
+  - `fidelity/object_placement.py` (strict object-placement replay helpers)
+
+Do not move or delete `terraexplorer/fidelity/` as audit-only code without
+decoupling `source_generation.py` first.
 
 ## Invariants
 
-### Determinism
+### Determinism and RNG ownership
 
-`WorldConfig.seed_value` is a stable unsigned 32-bit value. The pipeline hashes
-that value with each pass name and creates an independent NumPy generator. A
-new random draw in `Dungeon` cannot shift `Living Trees` or any later pass.
+`WorldConfig.seed_value` is a stable unsigned 32-bit value.
+
+- **Default pipeline passes:** `pipeline.py` hashes `(seed_value, pass_name)`
+  with BLAKE2s and passes an isolated NumPy `PCG64` generator to each handler.
+- **Source-backed Small handlers (`terrain`, `dungeon`, `jungle_temple`, `living_trees`):**
+  intentionally instantiate their own `UnifiedRandom(int32(seed_value))` stream
+  from the normalized world seed rather than consuming the pipeline's NumPy
+  stream. Both behaviors are deterministic and tested; do not silently convert
+  one into the other without updating tests and [FIDELITY.md](FIDELITY.md).
 
 ### Data separation
 
@@ -60,21 +89,22 @@ with an explanatory note. A pass with no unique grid operation is labeled
 
 ### Thread ownership
 
-Generation may run off the GUI thread, but Tk widgets are only touched by the
-main thread. The worker places typed events in a queue; cancellation is checked
-between passes.
+Generation may run off the GUI thread, but UI widgets are only touched on the
+main thread. Cancellation is checked cooperatively between passes.
 
 ## Extension path
 
-To add a new modeled behavior, write a handler accepting `(world, rng)`, route
-it from `passes.py`, add a deterministic test, and update the fidelity inventory.
-Avoid dependencies on render/GUI code from generation modules.
+To add or upgrade a modeled behavior:
 
-Supplied visual evidence is retained in
-[`references/information`](references/information/README.md). These files guide
-composition and placement but are not loaded by the runtime or redistributed as
-renderer assets.
+1. Check [ROADMAP.md](ROADMAP.md), [PRE_IMPLEMENTATION_QA.md](PRE_IMPLEMENTATION_QA.md),
+   and [fidelity/README.md](fidelity/README.md).
+2. Implement the handler in `generation.py` or `source_generation.py` (for
+   source-backed Small overrides) and register it in `passes.py`.
+3. Add deterministic invariant tests (and multi-seed oracle comparisons where
+   applicable) and update [FIDELITY.md](FIDELITY.md).
+4. Avoid dependencies on render/GUI code from generation modules.
 
-Post-generation experiments belong in `simulations.py`. They must copy input
-arrays, keep deterministic random streams, expose their physical and numerical
-assumptions, and test conservation or boundary invariants where applicable.
+Visual reference screenshots are kept locally in gitignored
+`local_references/screenshots/` and are never loaded by the runtime or shipped
+in public clones. Legacy prototypes live under `archive/legacy/` and must never
+be imported into `terraexplorer/`.

@@ -3,12 +3,12 @@
 This audit records what the README figures demonstrate and where they remain
 educational approximations. The stable generator order is the public
 Terraria 1.4.4.9-inspired 107-step sequence. Mechanical comparisons below use
-the optional local Terraria 1.4.5.6 corpus as a version-locked research target.
+the optional local Terraria 1.4.5.7 corpus as a version-locked research target.
 
 ## Provenance and interpretation
 
 - `VERIFIED_LOCAL` means a behavior was checked against a narrow symbol range in
-  the local 1.4.5.6 corpus.
+  the local 1.4.5.7 corpus.
 - `PROJECT_MODEL` means the visual is generated from TerraExplorer state and is
   deterministic, but its numerical or structural rules remain original.
 - No figure is evidence of seed, RNG, tile-ID, or `.wld` compatibility.
@@ -25,7 +25,7 @@ the optional local Terraria 1.4.5.6 corpus as a version-locked research target.
 | Biome atlas | Regenerated | Equal-size crops selected from generated worlds | Crop selection is a presentation optimizer, not biome validation |
 | Containment laboratory | Regenerated | Trench, two-tile Sunflower, count-dependent Chlorophyte, and bastion interventions | Chlorophyte defense applies to evil conversion, not Hallow |
 | Depth descent | Regenerated | TerraExplorer's stored layer boundaries and a presentation-only camera stretch | Layer ratios are project coordinates, not recovered vanilla formulas |
-| Spawn heat map | Regenerated | Standing space plus depth, biome, darkness, and attempt-frequency suppression | It is not `NPC.SpawnNPC`, a spawn-pool table, or a per-tick probability map |
+| Spawn heat map | Regenerated | Conditional ground-candidate column mass (2×3 clearance, 103-tile downward cap, lava and deep Honey/Shimmer exclusions) | Conditional geometry only — not `NPC.SpawnNPC`, a spawn-pool table, biome/light weighting, or a per-tick probability map |
 
 ## Structure findings
 
@@ -48,7 +48,7 @@ the optional local Terraria 1.4.5.6 corpus as a version-locked research target.
 - Runtime infection samples sources and offsets rather than converting every
   eligible edge cell in one vectorized sweep.
 - Surface sources receive two modeled attempts per deeper source, derived from
-  the 1.4.5.6 overground and underground dispatcher rates.
+  the 1.4.5.7 overground and underground dispatcher rates.
 - Sunflowers block infection targets within two tiles.
 - Chlorophyte scans a five-tile square; three nearby Chlorophyte tiles guarantee
   defense, while one or two use the count-dependent probability. It blocks

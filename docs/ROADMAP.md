@@ -1,0 +1,143 @@
+# TerraExplorer Roadmap
+
+Target reference build: **Terraria 1.4.5.7 / Steam BuildID 24825745 / world format 325** (local ignored corpus under `Game Reference/`).
+
+This roadmap converts TerraExplorer from an educational approximation with prototype UI and repository clutter into an accurate, source-backed 2D Terraria world-generation laboratory with a high-craft desktop studio and clean, true-aspect visuals.
+
+## Locked Product Decisions
+
+- **Legacy archives (`Engine/`, `Code/`, `Advanced/`, `Plots/`, `References/`):** consolidated under `archive/legacy/` to keep the root clean while keeping history browsable.
+- **`terraforge/` compatibility shim:** removed from source, packaging, CLI entry points, and CI.
+- **Visual references & `audit/` dumps:** Terraria gameplay screenshots moved out of tracked git to ignored `local_references/screenshots/`; throwaway ~2 GB capture/temp dumps pruned from `audit/` while preserving the 3 Small `.wld` oracle worlds and key verification manifests.
+- **Desktop GUI stack (Phase 3):** upgrade from Tkinter to **PySide6 / Qt** for hi-DPI rendering, silky pan/zoom, dual-viewport framing, and crisp dark editorial styling.
+- **README voice:** preserve the clear, evocative narrative prose while upgrading visuals, accuracy, and structural honesty.
+
+---
+
+## Phase 1 — Repository Hygiene, Integrity & Single Source of Truth ✅
+
+**Status:** Completed and verified.
+
+**Goal:** Repair local `.git` health, eliminate clutter and copyright hazards, enforce explicit ownership boundaries, and close P0 QA/CI blind spots before touching simulation code.
+
+### Deliverables
+- [x] **Git & local disk health:**
+  - Restore the 2 missing `.git` blobs (`.gitignore` and `scripts/generate_media.py`) from verified matching working-tree SHA-1s and verify `git fsck` reports zero missing objects.
+  - Prune ~2.06 GB of throwaway capture/temp dumps in `audit/` while keeping `audit/runtime-oracle-20260914/run-{1,2}/bootstrap-small.wld`, `audit/living-trees-replay-20260914/seed-{1,2,314159265}-control/bootstrap-small.wld`, `audit/canonical-import-20260914/original_fidelity_wld325.py`, and compact verification manifests.
+  - Remove stale local caches (`build/`, `dist/`, `.agents/`).
+- [x] **Root & tracked cleanup:**
+  - Remove stray root Re-Logic tree sprite (`82db8becff6a10a-349599887.png`), stale prompts (`EXTRA RESOURCES; TERRARIA.md`, `Terraria_Fidelity_Plan_and_First_Agent_Task.md`), and tracked `.jenova-research/`.
+  - Move `Engine/`, `Code/`, `Advanced/`, `Plots/`, and `References/` under `archive/legacy/` with a clear archive README.
+  - Move tracked `docs/references/information/` gameplay screenshots to gitignored `local_references/screenshots/` and add `local_references/` to `.gitignore`.
+  - Remove `terraforge/` package, its `pyproject.toml` wheel/script entries, `tests/test_compatibility.py`, and CI smoke step.
+  - Delete unreferenced tracked media (`docs/media/fidelity.png`, `docs/media/terraexplorer_icon.png`, duplicate `docs/media/terraexplorer_logo.png`).
+  - Remove dead Preview-era chart functions from `scripts/generate_media.py`.
+- [x] **Documentation & P0 QA alignment:**
+  - Add `docs/fidelity/README.md` indexing live truth vs historical September 2026 reports.
+  - Update `docs/ARCHITECTURE.md`, `CONTRIBUTING.md`, `AGENTS.md`, `README.md`, `docs/FIDELITY.md`, `docs/VISUAL_FIDELITY.md`, `CHANGELOG.md`, `OPEN_PROBLEMS.md`, and `terraexplorer/fidelity/living_trees.py` to:
+    - standardize on Terraria **1.4.5.7** (remove stale `1.4.5.6` references),
+    - fix superseded spawn-heat descriptions in `docs/VISUAL_FIDELITY.md` and `CHANGELOG.md`,
+    - explicitly document `source_generation.py`, `spawn_opportunity.py`, `terraexplorer/fidelity/` product-vs-audit ownership, and intentional `UnifiedRandom` stream resets (closing P0.1).
+  - Split synthetic v325 parser/corruption/unknown-ID tests in `tests/test_canonical_import.py` away from the `audit/` fixture so clean CI always executes them without skipping (closing P0.2).
+  - Add a product-dependency & RNG-ownership regression test in `tests/test_source_generation.py` (closing P0.1).
+
+### Phase 1 Testing & QA Gate
+- `git fsck --no-progress` reports **0 missing/corrupt objects**.
+- `ruff check terraexplorer tests scripts packaging` passes with 0 errors.
+- `ruff format --check terraexplorer tests scripts packaging` passes.
+- `mypy terraexplorer` passes with 0 errors.
+- `pytest --cov=terraexplorer --cov-fail-under=75` passes with synthetic v325 tests executing unconditionally (0 parser skips in clean CI) and local oracle tests passing.
+- `python -m terraexplorer passes` CLI smoke test passes; `python -m build` produces clean wheel/sdist containing only `terraexplorer` (no `terraforge`, `archive/`, `audit/`, or `Game Reference/`).
+- Link audit confirms no broken internal Markdown/image references in `README.md` and `docs/`.
+
+---
+
+## Phase 2 — High-Impact Terraria 1.4.5.7 Simulation Accuracy
+
+**Goal:** Replace visually obvious approximations and broken infection mechanics with implementations verified directly against `Game Reference/` (Terraria 1.4.5.7) and compared against the 3 saved Small oracle worlds.
+
+### Deliverables
+- [ ] **Expand simulation tile/wall registry (`terraexplorer/tiles.py` & `render.py`):**
+  - Add biome-converted block variants: Ebonsand, Crimsand, Pearlsand; Corrupt/Crimson/Hallow Hardened Sand & Sandstone; Purple/Red/Pink Ice; Corrupt/Crimson Jungle Grass; Thorns (Corrupt/Crimson/Jungle); Ash Grass / Cracked Dungeon Brick / Skyware / distinct Dungeon brick colors (Blue/Green/Pink).
+  - Fix the **Ocean sky-box bug** (`ocean_sand` setting `Biome.OCEAN` up to `y=0`).
+- [ ] **Source-accurate biome spread (`WorldGen.cs:71326-71681`, `hardUpdateWorld` + `SpreadGrass` + `Convert`):**
+  - Remove `Tile.DIRT` from bulk stone conversion (Dirt only grows grass on air-exposed edges; Stone, Moss, Sand, Hardened Sand, Sandstone, Ice, Jungle Grass, and Thorns convert to their true infected counterparts).
+  - Model `hardUpdateWorld`'s 50% re-roll chain, 2-tile Sunflower block, and real Chlorophyte behavior (active growth through Mud + `[-6, +6]` purification `Convert(..., 9)` + `ChlorophyteDefense`).
+  - Add surface grass spreading (`SpreadGrass`) and thorny-bush gap bridging so infection visuals behave like real Terraria.
+- [ ] **Source-backed Small-world passes (replacing `stamp_ellipse` legacy fallbacks):**
+  1. **Dungeon:** match `LegacyDungeonLayoutProvider` look-ahead occupancy, full ~114k–142k support footprint, iconic wide sloped brick foundation mound, gothic surface entrance facade, and winding stairwell.
+  2. **Underworld:** organic undulating ash ceiling with stalactites, natural lava basins, and `HellFort`-inspired multi-room obsidian/hellstone towers instead of a flat `y=1000` ceiling and `linspace` boxes.
+  3. **Floating Islands & Cloud Lakes:** `FloatingIsland` / `FloatingLake` + `IslandHouse` with ragged cloud silhouettes, dirt hills, trees, and sky lakes.
+  4. **Aether (`ShimmerMakeBiome`):** true outer Jungle-side underground placement with organic stone shell, shimmer pool, and gem trees.
+  5. **Dunes & Surface Trees:** smooth desert dune profile (eliminate spiky barcode noise) and organic multi-height surface trees with branching canopies.
+  6. **Minor biomes & caves:** organic runner/cellular shapes for Glowing Mushroom, Granite, Marble, Bee Hives, Spider Caves, and Gem Caves; realistic `WorldGen.meteor` crater geometry.
+- [ ] **P1 pipeline & CLI contract fixes (`PRE_IMPLEMENTATION_QA.md`):**
+  - Clarify and test phase-toggle semantics (P1.1).
+  - Fix CLI `--scale small --gif` silent mismatch (P1.2) and clearly label `difficulty` as metadata-only until difficulty branches are implemented (P1.4).
+  - Profile Small-world generation speed and peak RSS memory (target <10s, bounded RSS) (P1.8).
+
+### Phase 2 Testing & QA Gate
+- **Unit & mechanical invariants:** dedicated tests proving Dirt never converts to Ebonstone/Crimstone; Sand/Ice/Sandstone convert to exact infected variants; Sunflowers block within 2 tiles; Chlorophyte grows/defends Mud against evil (not Hallow); Ocean biome stays below horizon.
+- **Multi-seed oracle benchmark (`scripts/validate_generation.py --oracle`):** compare across calibration seeds (`1, 2, 314159265`) *and* held-out seeds (`17, 99, 1337, 424242`) on depth-band occupancy MAE, Dungeon/Temple/Living Tree support bounds, cave connectivity, liquid coverage, and zero structure overlaps.
+- **Determinism & buffer independence:** verify identical byte-for-byte arrays on repeated runs and zero shared memory across all 6 world buffers.
+- **Full suite:** `ruff check`, `ruff format --check`, `mypy`, `pytest --cov=terraexplorer --cov-fail-under=80`.
+
+---
+
+## Phase 3 — TerraExplorer Desktop Studio Overhaul (PySide6 / Qt)
+
+**Goal:** Rebuild TerraExplorer's GUI into a crisp, high-craft scientific world-exploration studio designed around a 3.5:1 panoramic Terraria world with zero wasted void space.
+
+### Deliverables
+- [ ] **PySide6 / Qt architecture (`terraexplorer/ui/` or `gui.py`, optional extra or standard desktop dep + updated `packaging/terraexplorer.spec`):**
+  - **Dual-viewport widescreen layout (eliminates dead space):**
+    - Top **full-width panoramic overview minimap** at true `3.5:1` aspect ratio with interactive draggable camera box and clickable landmark markers (*Spawn, Dungeon, Jungle Temple, Aether, Living Trees, Floating Islands, Pyramid, Underworld*).
+    - Primary **hardware-accelerated `QGraphicsView` / OpenGL-ready detail viewport** centered at crisp `1:1` / `2×` zoom with cursor-anchored smooth mousewheel zoom, click-and-drag pan, and instant landmark jump pills.
+  - **Docked evolution timeline & toggleable drawers:**
+    - Sleek bottom timeline scrubber (Play/Pause/Step, pass name, timing badge, reverse playback) without stealing vertical map space.
+    - Collapsible left Generation Controls sidebar and collapsible right 107-Pass Inspector & Telemetry drawer.
+  - **Design craft & taste:**
+    - Cohesive dark obsidian/slate palette (`#0c0f14` base, `#131820` surface, `#1c2330` elevated controls, `1px #242d3d` hairlines, warm amber `#d99b43` reserved strictly for active accent/playhead), clean sans + tabular monospace typography, custom styled scrollbars/combos/sliders, WCAG AA+ contrast everywhere (no broken light-grey comboboxes), and a polished light theme option.
+    - Floating **hover tile HUD** showing live `(x, y)`, tile, wall, biome, liquid amount, and depth layer without needing to click.
+- [ ] **Fix P1 GUI defects (`PRE_IMPLEMENTATION_QA.md`):**
+  - Split-comparison inspection maps left/right halves accurately to Previous vs Current worlds and ignores divider clicks (P1.3).
+  - Export PNG / GIF / NPZ binds strictly to the displayed generated world's exact config/state, never silently regenerating from mutated widgets (P1.2).
+  - Responsive worker cancellation (`QThread` / cooperative cancel check inside slow passes) + live memory/timing telemetry (P1.8).
+- [ ] **Headless/automated Qt screenshot capture (`scripts/capture_gui.py`):** deterministic offscreen or desktop capture framing the studio at `1440 × 860` with zero dead void.
+
+### Phase 3 Testing & QA Gate
+- **Automated Qt GUI tests (`pytest-qt` or offscreen `QT_QPA_PLATFORM=offscreen`):** test startup, generation completion, worker cancellation, minimap-to-detail viewport sync, hover/click coordinate mapping in single and split-comparison modes (including Preview vs Small), export state binding after control edits, and theme toggle.
+- **Visual QA inspection:** render and visually inspect light + dark GUI captures at `1440 × 860` and `1280 × 720` to verify zero clipped labels, zero dead void, crisp contrast, and clean alignment.
+- **Packaging smoke test (P1.7):** build Windows executable via PyInstaller and run an automated launch/generate/export/close smoke check.
+- **Full CI gates:** `ruff`, `mypy`, `pytest` green on Windows and Ubuntu.
+
+---
+
+## Phase 4 — Rebuild README Visuals & Final Editorial Polish
+
+**Goal:** Preserve the README's strong narrative prose while replacing every stretched, frozen, or cluttered visual with accurate, high-craft figures and automated media QA.
+
+### Deliverables
+- [ ] **Hero generation animation (`docs/media/terraexplorer_generation.gif`):**
+  - True `3.5:1` panoramic ratio (e.g., `1120 × 320` or wide overview + synchronized `1:1` detail crop) — **no 2× vertical stretch**.
+  - Optimized shared palette with file-size budget (target `< 2.5 MB` vs current `6.75 MB`).
+- [ ] **Idle world evolution & containment lab GIFs:**
+  - `idle_corruption.gif`, `idle_crimson.gif`, `idle_opposition.gif`, and `containment_lab.gif` powered by the Phase 2 `hardUpdateWorld` + `SpreadGrass` engine.
+  - Carefully chosen starting crops & iteration pacing so **every frame shows visible active frontier progression** (e.g., `idle_opposition.gif` starts with pure terrain between approaching Corruption and Hallow fronts so the viewer actually watches them collide and lock!).
+- [ ] **Feature Distribution (`docs/media/terraexplorer_world.png`):**
+  - 1D collision-free label solver so **zero leader lines cross**.
+  - Clear visual hierarchy (soft region frames for major landmarks; crisp legend counts for repeated cabins/tracks/caves; no ocean sky-box artifact).
+- [ ] **Spawn Heat Map (`docs/media/spawn_heatmap.png`):**
+  - Desaturated dark-slate terrain basemap underneath a bright, crisp viridis heat layer so underground & surface spawn opportunities read immediately.
+- [ ] **Biome Atlas (`docs/media/biome_atlas.png`) & World Layers (`docs/media/depth_descent.gif`):**
+  - Wider, higher-legibility biome cross-sections showcasing accurate dunes, trees, mushroom caverns, Aether, and Dungeon/Temple details.
+  - True-aspect `depth_descent.gif` (zero 3.47× vertical distortion!) smoothly panning a `1:1` vertical slice from Space to Underworld (target `< 2.5 MB`).
+- [ ] **README & desktop screenshot refresh:**
+  - Capture fresh PySide6 studio screenshot (`docs/media/gui.png`).
+  - Keep the README prose punchy and readable; trim redundant defensive caveats where accuracy is now genuinely achieved.
+
+### Phase 4 Testing & QA Gate
+- **Automated media QA validator (`scripts/qa_media.py`):**
+  - Asserts every generated asset exists, matches expected dimensions, preserves native aspect ratio (within tolerance), stays under file-size budget, has **non-zero frame-to-frame pixel delta** across all animated GIFs (catching frozen/saturated loops automatically), and reproduces deterministically across back-to-back runs.
+- **Visual sign-off:** inspect every generated PNG and extracted GIF contact sheet at high resolution.
+- **Final end-to-end release check:** full `ruff`, `mypy`, `pytest --cov=terraexplorer`, `python -m build`, clean `git status`, and verified README rendering.

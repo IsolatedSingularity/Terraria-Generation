@@ -1,8 +1,9 @@
 # Open problems
 
 This list covers active questions in the supported `terraexplorer/` runtime.
-The `Engine/`, `Code/`, and `Advanced/` directories are historical research
-archives and are not implementation targets.
+Historical research archives live under `archive/legacy/` and are not
+implementation targets. See [docs/ROADMAP.md](docs/ROADMAP.md) for the phased
+execution plan.
 
 ## Versioned fidelity
 

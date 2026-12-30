@@ -389,9 +389,8 @@ WorldConfig
                 -> desktop app | CLI | PNG/GIF | NPZ/JSON
 ```
 
-The supported package is `terraexplorer`. The former `terraforge` imports and
-console commands remain compatibility aliases, but new code should use the new
-name.
+The supported package is `terraexplorer` (the former `terraforge` compatibility
+aliases have been removed).
 
 ## Fidelity and scope
 
@@ -416,7 +415,9 @@ tracks as well as compact gem caves. `Buried Chests` now creates protected
 one- or two-floor underground cabins in addition to loose treasure.
 
 Modeled means a distinct operation changes world state or metadata. It does not
-mean byte-for-byte compatibility. The
+mean byte-for-byte compatibility. The [project roadmap](docs/ROADMAP.md) tracks active accuracy, desktop studio,
+and media upgrades; the [fidelity index](docs/fidelity/README.md) separates
+live 1.4.5.7 references from historical milestone reports. The
 [generation upgrade report](docs/fidelity/HIGH_FIDELITY_GENERATION_REPORT.md)
 records source ranges, measured improvements and remaining gaps. The
 [fidelity inventory](docs/FIDELITY.md) states those boundaries; the
@@ -434,10 +435,8 @@ The landscape rules are checked against public Terraria Wiki descriptions of
 [world layers](https://terraria.wiki.gg/wiki/Layers),
 [Ocean caves](https://terraria.wiki.gg/wiki/Ocean_cave), and
 [Spider Nests](https://terraria.wiki.gg/wiki/Spider_Cavern). Public wiki
-descriptions provide context; the pinned local implementation and runtime oracle
-are the primary evidence for this upgrade. The
-[reference atlas](docs/references/information/README.md) guides composition,
-silhouette, and visual inspection within those rules.
+descriptions provide context; the pinned local 1.4.5.7 implementation and
+runtime oracle are the primary evidence for accuracy work.
 
 ### Open problems
 
@@ -450,15 +449,16 @@ geometry. Temple decoration, Living Tree rooms, full tile shapes, converted
 sand/ice IDs, shared RNG history, and secret-seed branches remain incomplete.
 The three-world comparison measures improvement, not general seed compatibility.
 
-`Engine/`, `Code/`, and `Advanced/` are labeled research archives. They are not
-part of the runtime package and must not be imported into it.
+`archive/legacy/` (`Engine/`, `Code/`, `Advanced/`, `Plots/`, `References/`)
+holds historical research archives. They are not part of the runtime package
+and must not be imported into it.
 
 ## Development
 
 ```bash
 python -m pip install -e ".[dev,build]"
-ruff check terraexplorer terraforge tests scripts packaging
-ruff format --check terraexplorer terraforge tests scripts packaging
+ruff check terraexplorer tests scripts packaging
+ruff format --check terraexplorer tests scripts packaging
 mypy terraexplorer
 pytest --cov=terraexplorer
 python -m build

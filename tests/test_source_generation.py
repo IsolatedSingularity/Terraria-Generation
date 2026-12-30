@@ -121,3 +121,21 @@ def test_spawn_mass_analytic_floor_clearance_liquid_and_no_world_spawn_bubble():
     world.liquid_kind[38:40, 100] = Liquid.SHIMMER
     world.liquid_amount[38:40, 100] = 255
     assert ground_candidate_mass(world)[40, 100] == 0
+
+
+def test_small_product_fidelity_ownership_and_rng_boundary():
+    """Guard the P0.1 contract between source_generation and fidelity primitives."""
+    from terraexplorer import source_generation
+    from terraexplorer.fidelity.living_trees import LivingTreesReplay
+
+    assert issubclass(source_generation._ProductTree, LivingTreesReplay)
+    # Source-backed Small terrain resets its own UnifiedRandom from the normalized
+    # seed rather than consuming the pipeline's per-pass NumPy stream.
+    a = GeneratedWorld.empty(WorldConfig(seed=314159265, scale=WorldScale.SMALL))
+    b = GeneratedWorld.empty(WorldConfig(seed=314159265, scale=WorldScale.SMALL))
+    source_generation.terrain(a, np.random.default_rng(1))
+    source_generation.terrain(b, np.random.default_rng(999999))
+    assert np.array_equal(a.surface, b.surface)
+    assert np.array_equal(a.tiles, b.tiles)
+    assert a.layers == b.layers
+    assert a.metadata["terrain_rng"] == "UnifiedRandom; reset from normalized seed"

@@ -1,8 +1,11 @@
 """Independent ordinary LivingTrees replay prefix for pinned Terraria 1.4.5.7.
 
-This is intentionally incomplete: unknown object cases and connected passages
-stop with an explicit dependency boundary. It is never used by the approximate
-generator. The caller owns a mutable copy of a captured native Tile array.
+In strict replay mode, unknown object cases and connected passages stop with an
+explicit dependency boundary. ``terraexplorer.source_generation`` also reuses
+:class:`LivingTreesReplay` crown and root geometry on projected Small-world
+state (overriding unsupported callbacks), so this module is an active product
+dependency in addition to a fidelity replay component. The caller owns a
+mutable copy of the native Tile array.
 """
 
 from __future__ import annotations

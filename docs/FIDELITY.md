@@ -5,8 +5,8 @@ TerraExplorer is an educational approximation. It follows the public vanilla
 concepts; it does not copy Terraria's source, internal tile IDs, RNG stream, or
 assets.
 
-The 107-step order is a stable project compatibility surface. New mechanical
-and visual audits use the optional version-locked Terraria 1.4.5.6 local corpus;
+The 107-step order is a stable project compatibility surface. Mechanical and
+visual audits use the optional version-locked Terraria 1.4.5.7 local corpus;
 they improve handlers and documentation without silently replacing the baseline
 or promising Terraria-compatible seeds.
 
@@ -51,8 +51,8 @@ Guide.
 
 - Project text seeds are reproducible inside TerraExplorer, not Terraria-compatible.
 - Small dimensions match the familiar `4200 x 1200`, but output is not `.wld`.
-- Difficulty is recorded for experiment metadata; it does not yet reproduce all
-  difficulty- or secret-seed-specific generation branches.
+- Difficulty is recorded for experiment metadata only; active generation
+  handlers do not yet branch on difficulty or secret-seed rules.
 - Hardmode V is an optional post-generation event and not counted among the 107
   vanilla creation passes.
 - Biome containment and catastrophe-chain experiments are optional
@@ -101,7 +101,8 @@ Guide.
 
 ## References
 
-- [Project visual reference atlas](references/information/README.md)
+- [Project roadmap](ROADMAP.md)
+- [Fidelity & reference index](fidelity/README.md)
 - [Visual and structural fidelity audit](VISUAL_FIDELITY.md)
 - [Vanilla World Generation Steps](https://github.com/tModLoader/tModLoader/wiki/Vanilla-World-Generation-Steps)
 - [WorldGenerator reference](https://docs.tmodloader.net/docs/stable/class_world_generator.html)

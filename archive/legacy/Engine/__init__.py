@@ -1,9 +1,9 @@
-"""
-Engine: Core Terraria world generation algorithms.
+"""ARCHIVED LEGACY RESEARCH MODULE — DO NOT IMPORT INTO RUNTIME CODE.
 
-Provides accurate implementations of TileRunner, digTunnel, Cavinator,
-cellular automata smoothing, SettleLiquids, StructureMap, and game constants
-derived from decompiled C# source analysis.
+Historical research prototype preserved under ``archive/legacy/Engine/`` for
+reference only. Active runtime development lives exclusively in
+``terraexplorer/``. Do not treat algorithms or constants here as verified
+Terraria 1.4.5.7 behavior.
 """
 
 from Engine import spriteRenderer

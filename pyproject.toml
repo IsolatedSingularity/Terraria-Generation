@@ -29,15 +29,18 @@ legacy = ["matplotlib>=3.8,<4", "scipy>=1.12,<2", "seaborn>=0.13,<1"]
 [project.scripts]
 terraexplorer = "terraexplorer.cli:main"
 terraexplorer-gui = "terraexplorer.gui:main"
-terraforge = "terraexplorer.cli:main"
-terraforge-gui = "terraexplorer.gui:main"
 
 [project.urls]
 Repository = "https://github.com/IsolatedSingularity/Terraria-Generation"
 Issues = "https://github.com/IsolatedSingularity/Terraria-Generation/issues"
 
 [tool.hatch.build.targets.wheel]
-packages = ["terraexplorer", "terraforge"]
+packages = ["terraexplorer"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [
+    "/archive",
+]
 
 [tool.ruff]
 target-version = "py311"
@@ -49,7 +52,7 @@ select = ["E", "F", "W", "I", "N", "UP"]
 ignore = ["N802", "N803", "N806", "N815", "N816", "N999"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["Engine", "terraexplorer", "terraforge"]
+known-first-party = ["terraexplorer"]
 
 [tool.mypy]
 python_version = "3.11"

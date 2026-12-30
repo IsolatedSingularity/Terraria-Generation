@@ -27,7 +27,7 @@ Thumbs.db
 Jenova/
 
 # Research files (local reference only)
-References/worldgen-research.md
+archive/legacy/References/worldgen-research.md
 INACCURACIES.md
 
 .env
@@ -92,4 +92,5 @@ IDEAS_Terraria_Generation.txt
 
 # Game Reference and Assets
 Game Reference/
+local_references/
 ASSETS_LICENSE.txt
