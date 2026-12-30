@@ -101,6 +101,7 @@ def render_world(
     layer_lines: bool = False,
     markers: bool = True,
     material_texture: bool = True,
+    desaturate_base: bool = False,
 ) -> Image.Image:
     """Render an original sprite-free pixel map."""
 
@@ -158,11 +159,21 @@ def render_world(
     if biome_overlay:
         overlay = np.zeros_like(pixels)
         overlay_mask = np.zeros(world.shape, dtype=bool)
+        occupied_or_water = (
+            (world.tiles != Tile.AIR) | (world.walls != Wall.NONE) | (world.liquid_amount > 0)
+        )
         for biome, color in _BIOME_COLORS.items():
-            mask = world.biomes == biome
+            mask = (world.biomes == biome) & occupied_or_water
             overlay[mask] = _rgb(color)
             overlay_mask |= mask
-        pixels[overlay_mask] = pixels[overlay_mask] * 0.72 + overlay[overlay_mask] * 0.28
+        pixels[overlay_mask] = pixels[overlay_mask] * 0.78 + overlay[overlay_mask] * 0.22
+
+    if desaturate_base:
+        luma = (pixels[:, :, 0] * 0.299 + pixels[:, :, 1] * 0.587 + pixels[:, :, 2] * 0.114)[
+            ..., None
+        ]
+        slate = np.array([15.0, 22.0, 34.0], dtype=np.float32)
+        pixels = luma * 0.48 + slate * 0.52
 
     image = Image.fromarray(np.clip(pixels, 0, 255).astype(np.uint8), mode="RGB")
     if scale != 1:
@@ -299,11 +310,14 @@ def save_generation_gif(
     *,
     scale: int = 4,
     duration_ms: int = 420,
+    small_width: int = 1050,
 ) -> Path:
-    """Run the pipeline once and capture visually meaningful milestones."""
+    """Run the pipeline once and capture visually meaningful milestones.
 
-    if config.scale is not WorldScale.PREVIEW:
-        raise ValueError("Generation GIFs intentionally use the responsive Preview scale")
+    Supports both Preview and Small scales without silently switching scale;
+    Small worlds preserve their native 3.5:1 aspect ratio.
+    """
+
     milestones = set(GENERATION_MILESTONES)
     if not config.hardmode:
         milestones.remove("Hardmode V Transformation")
@@ -312,7 +326,16 @@ def save_generation_gif(
     def capture(spec, world: GeneratedWorld) -> None:
         if spec.name not in milestones:
             return
-        image = render_world(world, scale, markers=True)
+        if config.scale is WorldScale.SMALL:
+            render_height = max(1, round(small_width * world.shape[0] / world.shape[1]))
+            image = render_world(
+                world,
+                1,
+                markers=False,
+                material_texture=False,
+            ).resize((small_width, render_height), Image.Resampling.NEAREST)
+        else:
+            image = render_world(world, scale, markers=True)
         frames.append(
             add_title_bar(
                 image,

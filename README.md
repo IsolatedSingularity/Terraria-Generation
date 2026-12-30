@@ -61,9 +61,9 @@ world = generate_world(config)
 ```
 
 The animation records real pipeline snapshots, not painted transitions. Each
-frame is a state produced by the same Small-world handlers used by the API, CLI,
-and GUI. The `4200 x 1200` grid is rendered into the existing `960 x 560` overview
-area; horizontal and vertical display scales differ. Simulation uses native tiles.
+frame is produced by the same Small-world handlers used by the API, CLI, and
+GUI, rendered at the world's true `3.5:1` panoramic aspect ratio (`1120 x 320`
+overview from the `4200 x 1200` native grid, with zero vertical stretching).
 
 ![A TerraExplorer world taking shape](docs/media/terraexplorer_generation.gif)
 
@@ -150,11 +150,13 @@ for _ in range(12):
 ```
 
 Each study uses a fixed seed and a `240 x 140` native-tile detail from a generated
-Small world, displayed at four pixels per tile. A 32-tile surrounding margin is
-simulated too; this finite crop is a local experiment, not full-world evolution.
-Natural materials can convert;
-Corruption, Crimson, and Hallow cannot overwrite one another, so opposed fronts
-meet and harden into a boundary.
+Small world, displayed at four pixels per tile with a simulated 32-tile margin.
+Following Terraria 1.4.5.7's `hardUpdateWorld` and `SpreadGrass` rules, Stone,
+Ice, Sand, Hardened Sand, Sandstone, Grass, and (for evil) Jungle Grass convert
+to their distinct infected material variants, while buried Dirt, Snow, and Mud
+never convert directly to stone — exposed Dirt grows infected grass and thorny
+bushes along cave and surface edges. Corruption, Crimson, and Hallow cannot
+overwrite one another, so opposed fronts meet and harden into a boundary.
 
 ![Corruption spreading unchecked](docs/media/idle_corruption.gif)
 
@@ -170,11 +172,12 @@ structure are different.
 
 ![Corruption and Hallow spreading against each other](docs/media/idle_opposition.gif)
 
-The last world, `Two Fronts at Dusk 20`, shows the inward-sloping Hardmode bands
-near the bottom of the Caverns. This fixed seed places both legs within one
-detail view. Corruption and Hallow consume pure hosts; the spread routine does
-not convert the other's established material. Initial Hardmode conversion is a
-separate operation and can overwrite existing infection.
+The last world, `Two Fronts at Dusk 20`, frames the Cavern corridor between
+the inward-sloping Hardmode Corruption and Hallow legs before they collide.
+Both fronts advance across pure Stone and caves until they meet and lock into
+a jagged boundary; neither spread routine can overwrite the other's established
+material. Initial Hardmode conversion is a separate operation and can overwrite
+existing infection.
 
 ## Feature Distribution
 
@@ -230,15 +233,15 @@ caves remain part of the crop rather than being painted into it.
 
 ```python
 left, top, score, count = _best_subject_crop(
-    world, subject_mask, center, 48, 72, surface_aligned=True
+    world, subject_mask, center, 96, 64, surface_aligned=True
 )
 # Seed is fixed before generation; only the crop is optimized.
 ```
 
 ![Ten biome studies from fixed Small-world seeds](docs/media/biome_atlas.png)
 
-Every panel represents the same `48 x 72` tiles at the same six-pixel scale.
-The seeds are printed in the figure and recorded here:
+Every panel represents the same `96 x 64` native tiles at a crisp four-pixel
+scale. The seeds are printed in the figure and recorded here:
 
 | Biome | Seed | Biome | Seed |
 |---|---|---|---|
@@ -304,23 +307,23 @@ $$
 
 Later passes can alter local terrain without moving these global layer guides.
 The Space guide is visualization-only, at `round(0.67 * world_surface)`.
-The descent stretches the `960 x 560` overview vertically by 1.7, so native
-tile y maps to `y * (560 / 1200) * 1.7` display pixels. Tile coordinates and
-simulation boundaries remain untouched.
+The descent pans a `960 x 260` viewport at exact `1:1` native square pixels
+straight down a 960-tile-wide vertical slice from Space to the Underworld —
+preserving true tile geometry with zero aspect distortion.
 
 ```python
-world_image = base_image.resize(
-    (base_image.width, round(base_image.height * 1.7)),
-    Image.Resampling.NEAREST,
+full_strip = render_world(world, scale=1, markers=False).crop(
+    (left_x, 0, left_x + 960, world.shape[0])
 )
+crop = full_strip.crop((0, top, 960, top + 260))
 ```
 
 ![Animated descent through all five world layers](docs/media/depth_descent.gif)
 
-The extended camera pass names Space, Surface, Underground, Caverns, and
-Underworld. Its subtitle is only `Depth XXX`. A light coordinate grid and
-colored boundary guides expose the transitions while the complete generated
-biomes, structures, Meteorite, and Underworld ruins stay visible.
+The camera pass names Space, Surface, Underground, Caverns, and Underworld
+alongside native depth coordinates. A subtle grid and colored boundary guides
+mark each layer transition across Sky Islands, Living Trees, the Dungeon,
+caverns, and Underworld ruins.
 
 ## Spawn Heat Map
 

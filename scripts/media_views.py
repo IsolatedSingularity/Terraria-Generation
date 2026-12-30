@@ -1,4 +1,4 @@
-"""Presentation transforms of generated Small worlds; no resampled simulation."""
+"""Presentation transforms of generated Small worlds; native aspect preserved."""
 
 from __future__ import annotations
 
@@ -44,16 +44,22 @@ def crop_world(world, left, top, width, height):
     )
 
 
-def overview(world, size=(960, 560)):
-    # Preserve the README canvas. The x/y transform is presentation only.
-    return render_world(world, scale=1, markers=False).resize(size, Image.Resampling.NEAREST)
+def overview(world, size=(1120, 320), *, biome_overlay: bool = False):
+    """Render Small world at true 3.5:1 panoramic aspect ratio (no vertical stretch)."""
+    return render_world(
+        world,
+        scale=1,
+        markers=False,
+        biome_overlay=biome_overlay,
+        material_texture=False,
+    ).resize(size, Image.Resampling.NEAREST)
 
 
-def detail(world, left, top, width=48, height=72, scale=6):
+def detail(world, left, top, width=96, height=64, scale=4, *, biome_overlay: bool = False):
     return render_world(
         crop_world(world, left, top, width, height),
         scale=scale,
         markers=False,
-        biome_overlay=True,
+        biome_overlay=biome_overlay,
         material_texture=False,
     )

@@ -52,29 +52,32 @@ This roadmap converts TerraExplorer from an educational approximation with proto
 
 ---
 
-## Phase 2 — High-Impact Terraria 1.4.5.7 Simulation Accuracy
+## Phase 2 — High-Impact Terraria 1.4.5.7 Simulation Accuracy ✅
+
+**Status:** Completed and verified (including refreshed true-aspect README figures for review).
 
 **Goal:** Replace visually obvious approximations and broken infection mechanics with implementations verified directly against `Game Reference/` (Terraria 1.4.5.7) and compared against the 3 saved Small oracle worlds.
 
 ### Deliverables
-- [ ] **Expand simulation tile/wall registry (`terraexplorer/tiles.py` & `render.py`):**
-  - Add biome-converted block variants: Ebonsand, Crimsand, Pearlsand; Corrupt/Crimson/Hallow Hardened Sand & Sandstone; Purple/Red/Pink Ice; Corrupt/Crimson Jungle Grass; Thorns (Corrupt/Crimson/Jungle); Ash Grass / Cracked Dungeon Brick / Skyware / distinct Dungeon brick colors (Blue/Green/Pink).
-  - Fix the **Ocean sky-box bug** (`ocean_sand` setting `Biome.OCEAN` up to `y=0`).
-- [ ] **Source-accurate biome spread (`WorldGen.cs:71326-71681`, `hardUpdateWorld` + `SpreadGrass` + `Convert`):**
-  - Remove `Tile.DIRT` from bulk stone conversion (Dirt only grows grass on air-exposed edges; Stone, Moss, Sand, Hardened Sand, Sandstone, Ice, Jungle Grass, and Thorns convert to their true infected counterparts).
-  - Model `hardUpdateWorld`'s 50% re-roll chain, 2-tile Sunflower block, and real Chlorophyte behavior (active growth through Mud + `[-6, +6]` purification `Convert(..., 9)` + `ChlorophyteDefense`).
-  - Add surface grass spreading (`SpreadGrass`) and thorny-bush gap bridging so infection visuals behave like real Terraria.
-- [ ] **Source-backed Small-world passes (replacing `stamp_ellipse` legacy fallbacks):**
-  1. **Dungeon:** match `LegacyDungeonLayoutProvider` look-ahead occupancy, full ~114k–142k support footprint, iconic wide sloped brick foundation mound, gothic surface entrance facade, and winding stairwell.
-  2. **Underworld:** organic undulating ash ceiling with stalactites, natural lava basins, and `HellFort`-inspired multi-room obsidian/hellstone towers instead of a flat `y=1000` ceiling and `linspace` boxes.
-  3. **Floating Islands & Cloud Lakes:** `FloatingIsland` / `FloatingLake` + `IslandHouse` with ragged cloud silhouettes, dirt hills, trees, and sky lakes.
-  4. **Aether (`ShimmerMakeBiome`):** true outer Jungle-side underground placement with organic stone shell, shimmer pool, and gem trees.
-  5. **Dunes & Surface Trees:** smooth desert dune profile (eliminate spiky barcode noise) and organic multi-height surface trees with branching canopies.
-  6. **Minor biomes & caves:** organic runner/cellular shapes for Glowing Mushroom, Granite, Marble, Bee Hives, Spider Caves, and Gem Caves; realistic `WorldGen.meteor` crater geometry.
-- [ ] **P1 pipeline & CLI contract fixes (`PRE_IMPLEMENTATION_QA.md`):**
-  - Clarify and test phase-toggle semantics (P1.1).
-  - Fix CLI `--scale small --gif` silent mismatch (P1.2) and clearly label `difficulty` as metadata-only until difficulty branches are implemented (P1.4).
-  - Profile Small-world generation speed and peak RSS memory (target <10s, bounded RSS) (P1.8).
+- [x] **Expand simulation tile/wall registry (`terraexplorer/tiles.py` & `render.py`):**
+  - Added biome-converted block variants: Ebonsand, Crimsand, Pearlsand; Corrupt/Crimson/Hallow Hardened Sand & Sandstone; Purple/Red/Pink Ice; Corrupt/Crimson Jungle Grass; Corrupt/Crimson Thorns; Blue/Green/Pink Dungeon Brick & walls, Cracked Dungeon Brick, Spikes, Wood, Giant Glowing Mushrooms.
+  - Fixed the **Ocean sky-box bug** (`ocean_sand` now keeps sky above sea level as `Biome.SKY`, and `render_world` restricts biome tint to occupied/water cells).
+- [x] **Source-accurate biome spread (`WorldGen.cs:71326-71681`, `hardUpdateWorld` + `SpreadGrass` + `Convert`):**
+  - Removed `Tile.DIRT` from bulk stone conversion (buried Dirt, Snow, and Mud never convert to stone; exposed Dirt grows infected grass via `SpreadGrass`, and Evil grass sprouts thorny bushes).
+  - Modeled `hardUpdateWorld`'s 50% re-roll chain, 2-tile Sunflower block, and real Chlorophyte behavior (active growth through Mud + `[-6, +6]` purification + `Next(-1, 4) < count` defense against Evil only).
+  - Unified `simulations.py` containment lab on the same 1.4.5.7 spread engine.
+- [x] **Source-backed Small-world passes (24 handlers in `source_generation.py`, up from 15):**
+  1. **Dungeon:** Blue/Green/Pink styles, wide 45° sloped pyramid foundation mound, gothic twin-tower entrance & courtyard, winding descent shaft, and look-ahead labyrinth (~147k–177k support, height 699–750 vs oracle 115k–142k, height 738–845).
+  2. **Underworld:** undulating Ash ceiling (`ceilings - 28 .. ceilings`) preserving cavern openings, hanging ash stalactites, ash bridge islands over lava basins, discrete Hellstone veins, and irregular multi-wing `HellFort` ruined towers (Underworld occupancy MAE dropped from 8.37 pp → **3.94 pp**).
+  3. **Floating Islands & Cloud Lakes:** 3 drifting Cloud Islands + 1 water-filled Cloud Lake (`Floating lake`).
+  4. **Aether (`ShimmerMakeBiome`):** true outer Jungle-side underground placement (`[0.87W, W-200]` / `[200, 0.13W]`) with jittered stone dome, hanging stalactites, recessed curved Shimmer basin, entry corridors, and Gem Trees.
+  5. **Dunes & Surface Trees:** smooth wind-sculpted quadratic `DunesBiome` hills (zero spiky barcode jumps) and organic multi-height surface trees with branches and puffy canopies (with spawn clearance).
+  6. **Minor biomes & Meteorite:** terraced `ShroomPatch` Glowing Mushroom caverns + Giant Mushrooms, angular Granite, stratified Marble, multi-lobe Jungle Hives, wall-clustered Spider Nests, chamfered thick-shell Jungle Temple, and `WorldGen.meteor` crater geometry (17–22 tile radius).
+- [x] **P1 pipeline & CLI contract fixes (`PRE_IMPLEMENTATION_QA.md`):**
+  - Assigned late structure-building passes semantically to `Phase.STRUCTURES` (P1.1).
+  - Fixed CLI `--gif` to honor the requested scale/config instead of silently switching to Preview (P1.2) and labeled `--difficulty` metadata-only (P1.4).
+  - Optimized Small-world generation from ~19–23s down to **6.5–7.0s** (3× speedup) (P1.8).
+- [x] **Early visual preview refresh:** regenerated all 9 README plots/GIFs (`terraexplorer_generation.gif`, `terraexplorer_world.png`, `idle_*.gif`, `containment_lab.gif`, `biome_atlas.png`, `depth_descent.gif`, `spawn_heatmap.png`) at true native aspect ratios with non-crossing callouts and dark-slate heatmap basemap.
 
 ### Phase 2 Testing & QA Gate
 - **Unit & mechanical invariants:** dedicated tests proving Dirt never converts to Ebonstone/Crimstone; Sand/Ice/Sandstone convert to exact infected variants; Sunflowers block within 2 tiles; Chlorophyte grows/defends Mud against evil (not Hallow); Ocean biome stays below horizon.

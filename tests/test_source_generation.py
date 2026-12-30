@@ -8,9 +8,18 @@ from terraexplorer.config import Evil, WorldConfig, WorldScale
 from terraexplorer.fidelity.structures import components
 from terraexplorer.model import GeneratedWorld
 from terraexplorer.pipeline import generate_world
-from terraexplorer.source_generation import hardmode, terrain
+from terraexplorer.source_generation import apply_meteorite, hardmode, terrain
 from terraexplorer.spawn_opportunity import ground_candidate_mass
-from terraexplorer.tiles import Biome, Liquid, Tile, Wall
+from terraexplorer.tiles import (
+    CORRUPTION_TILES,
+    CRIMSON_TILES,
+    DUNGEON_TILES,
+    DUNGEON_WALLS,
+    Biome,
+    Liquid,
+    Tile,
+    Wall,
+)
 
 
 def test_hardmode_native_width_and_inward_slope():
@@ -68,21 +77,30 @@ def test_small_major_structures_connected_bounded_and_dry(seed):
     )
     assert {"Dungeon", "Jungle temple"} <= {s.kind for s in world.structures}
     assert 10 <= world.metadata["temple_room_count"] <= 15
-    for kind, tile, wall in (
-        ("Dungeon", Tile.DUNGEON_BRICK, Wall.DUNGEON),
-        ("Jungle temple", Tile.LIHZAHRD_BRICK, Wall.LIHZAHRD),
+    for kind, tiles_tuple, walls_tuple in (
+        ("Dungeon", DUNGEON_TILES, DUNGEON_WALLS),
+        ("Jungle temple", (Tile.LIHZAHRD_BRICK,), (Wall.LIHZAHRD,)),
     ):
         marker = next(s for s in world.structures if s.kind == kind)
         assert 0 < marker.x < marker.x + marker.width < world.shape[1]
         assert 0 < marker.y < marker.y + marker.height < world.shape[0]
-        mask = (world.tiles == tile) | (world.walls == wall)
+        mask = np.isin(world.tiles, tiles_tuple) | np.isin(world.walls, walls_tuple)
         yy, xx = np.nonzero(mask)
         assert xx.min() >= marker.x and xx.max() < marker.x + marker.width
         assert yy.min() >= marker.y and yy.max() < marker.y + marker.height
         groups = components(mask)
         assert max(map(len, groups)) / np.count_nonzero(mask) > 0.99
-        traversable = (world.walls == wall) & np.isin(
-            world.tiles, (Tile.AIR, Tile.PLATFORM, Tile.CHEST, Tile.POT, Tile.TRAP, Tile.ALTAR)
+        traversable = np.isin(world.walls, walls_tuple) & np.isin(
+            world.tiles,
+            (
+                Tile.AIR,
+                Tile.PLATFORM,
+                Tile.CHEST,
+                Tile.POT,
+                Tile.TRAP,
+                Tile.ALTAR,
+                Tile.SPIKE,
+            ),
         )
         groups = components(traversable)
         assert max(map(len, groups)) / np.count_nonzero(traversable) > 0.90
@@ -139,3 +157,56 @@ def test_small_product_fidelity_ownership_and_rng_boundary():
     assert np.array_equal(a.tiles, b.tiles)
     assert a.layers == b.layers
     assert a.metadata["terrain_rng"] == "UnifiedRandom; reset from normalized seed"
+
+
+def test_ocean_sky_dunes_aether_dungeon_and_meteorite_invariants():
+    world = small(1)
+    h, w = world.shape
+    # 1. Ocean biome must never paint the empty sky above coastal sea level.
+    sky_band = world.biomes[:120, :]
+    assert not np.any(sky_band == Biome.OCEAN)
+
+    # 2. Wind-sculpted dunes must be smooth (no spiky per-column barcode jumps).
+    dx = int(world.metadata["desert_x"])
+    desert_surf = world.surface[max(360, dx - 160) : min(w - 360, dx + 160)]
+    assert float(np.abs(np.diff(desert_surf.astype(float))).mean()) < 1.5
+
+    # 3. Aether sits in the outer Jungle-side fifth (WorldGen.cs:15736).
+    sx, _sy = world.metadata["shimmer_position"]
+    if world.metadata["dungeon_side"] == "left":
+        assert sx >= round(w * 0.85)
+    else:
+        assert sx <= round(w * 0.15)
+
+    # 4. Floating Lake exists with real sky water, and Dungeon reaches cavern depth.
+    lakes = [s for s in world.structures if s.kind == "Floating lake"]
+    assert len(lakes) == 1
+    lake = lakes[0]
+    assert np.any(
+        world.liquid_kind[lake.y : lake.y + lake.height, lake.x : lake.x + lake.width]
+        == Liquid.WATER
+    )
+    dungeon_marker = next(s for s in world.structures if s.kind == "Dungeon")
+    assert dungeon_marker.height >= 550
+    dungeon_mask = np.isin(world.tiles, DUNGEON_TILES) | np.isin(world.walls, DUNGEON_WALLS)
+    assert np.count_nonzero(dungeon_mask) >= 75_000
+
+    # 5. WorldGen.meteor crater is realistic (~35-55 tiles wide, not a 140-tile oval).
+    clone_tiles = world.tiles.copy()
+    world_copy = GeneratedWorld(
+        config=world.config,
+        tiles=clone_tiles,
+        walls=world.walls.copy(),
+        liquid_amount=world.liquid_amount.copy(),
+        liquid_kind=world.liquid_kind.copy(),
+        biomes=world.biomes.copy(),
+        surface=world.surface.copy(),
+        layers=world.layers,
+        metadata=dict(world.metadata),
+        structures=list(world.structures),
+        pass_results=list(world.pass_results),
+    )
+    meteor = apply_meteorite(world_copy, w // 2 + 250, np.random.default_rng(7))
+    assert 30 <= meteor.width <= 60
+    assert np.any(world_copy.tiles == Tile.METEORITE)
+    assert np.any(np.isin(world.tiles, CORRUPTION_TILES + CRIMSON_TILES))

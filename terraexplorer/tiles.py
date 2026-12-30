@@ -1,8 +1,9 @@
 """Canonical TerraExplorer tile, wall, liquid, and biome registries.
 
 IDs in this module are simulation IDs, not Terraria's proprietary internal
-IDs. Keeping one registry eliminates the conflicting meanings found in the
-legacy engine.
+IDs. Keeping one registry eliminates conflicting meanings while supporting
+distinct biome-converted materials (sand, hardened sand, sandstone, ice,
+jungle grass, thorns, and dungeon brick styles) observed in Terraria 1.4.5.7.
 """
 
 from __future__ import annotations
@@ -78,6 +79,28 @@ class Tile(IntEnum):
     CHLOROPHYTE = 63
     MINECART_TRACK = 64
     SUNFLOWER = 65
+    EBONSAND = 66
+    CRIMSAND = 67
+    PEARLSAND = 68
+    CORRUPT_HARDENED_SAND = 69
+    CRIMSON_HARDENED_SAND = 70
+    HALLOW_HARDENED_SAND = 71
+    CORRUPT_SANDSTONE = 72
+    CRIMSON_SANDSTONE = 73
+    HALLOW_SANDSTONE = 74
+    PURPLE_ICE = 75
+    RED_ICE = 76
+    PINK_ICE = 77
+    CORRUPT_JUNGLE_GRASS = 78
+    CRIMSON_JUNGLE_GRASS = 79
+    CORRUPT_THORNS = 80
+    CRIMSON_THORNS = 81
+    DUNGEON_BRICK_GREEN = 82
+    DUNGEON_BRICK_PINK = 83
+    CRACKED_DUNGEON_BRICK = 84
+    SPIKE = 85
+    WOOD = 86
+    GIANT_MUSHROOM = 87
 
 
 class Wall(IntEnum):
@@ -94,6 +117,10 @@ class Wall(IntEnum):
     SKY = 10
     OBSIDIAN = 11
     HELLSTONE = 12
+    DUNGEON_GREEN = 13
+    DUNGEON_PINK = 14
+    WOOD = 15
+    CLOUD = 16
 
 
 class Liquid(IntEnum):
@@ -158,7 +185,7 @@ TILE_STYLES: dict[Tile, TileStyle] = {
     Tile.TUNGSTEN: TileStyle("Tungsten", "#7fa45c", "ore"),
     Tile.GOLD: TileStyle("Gold", "#e5b844", "ore"),
     Tile.PLATINUM: TileStyle("Platinum", "#d8e5e3", "ore"),
-    Tile.DUNGEON_BRICK: TileStyle("Dungeon brick", "#3e5f8d", "brick"),
+    Tile.DUNGEON_BRICK: TileStyle("Blue dungeon brick", "#3e5f8d", "brick"),
     Tile.LIVING_WOOD: TileStyle("Living wood", "#70452f", "wood"),
     Tile.LEAF: TileStyle("Leaf", "#3d873f", "leaf"),
     Tile.COBWEB: TileStyle("Cobweb", "#c7ced9", "web"),
@@ -194,6 +221,28 @@ TILE_STYLES: dict[Tile, TileStyle] = {
     Tile.CHLOROPHYTE: TileStyle("Chlorophyte", "#60b84f", "ore"),
     Tile.MINECART_TRACK: TileStyle("Minecart track", "#b58a59", "metal"),
     Tile.SUNFLOWER: TileStyle("Sunflower", "#f2cf45", "plant"),
+    Tile.EBONSAND: TileStyle("Ebonsand", "#7e6799", "sand"),
+    Tile.CRIMSAND: TileStyle("Crimsand", "#b0535d", "sand"),
+    Tile.PEARLSAND: TileStyle("Pearlsand", "#e6d3de", "sand"),
+    Tile.CORRUPT_HARDENED_SAND: TileStyle("Corrupt hardened sand", "#684f82", "sand"),
+    Tile.CRIMSON_HARDENED_SAND: TileStyle("Crimson hardened sand", "#943f4d", "sand"),
+    Tile.HALLOW_HARDENED_SAND: TileStyle("Hallow hardened sand", "#cfa1be", "sand"),
+    Tile.CORRUPT_SANDSTONE: TileStyle("Corrupt sandstone", "#543d6b", "stone"),
+    Tile.CRIMSON_SANDSTONE: TileStyle("Crimson sandstone", "#7c303e", "stone"),
+    Tile.HALLOW_SANDSTONE: TileStyle("Hallow sandstone", "#b380a3", "stone"),
+    Tile.PURPLE_ICE: TileStyle("Purple ice", "#8f6dc4", "ice"),
+    Tile.RED_ICE: TileStyle("Red ice", "#c95f75", "ice"),
+    Tile.PINK_ICE: TileStyle("Pink ice", "#e394c8", "ice"),
+    Tile.CORRUPT_JUNGLE_GRASS: TileStyle("Corrupt jungle grass", "#734a99", "grass"),
+    Tile.CRIMSON_JUNGLE_GRASS: TileStyle("Crimson jungle grass", "#b83e4e", "grass"),
+    Tile.CORRUPT_THORNS: TileStyle("Corrupt thorns", "#6d428a", "plant"),
+    Tile.CRIMSON_THORNS: TileStyle("Crimson thorns", "#ab3848", "plant"),
+    Tile.DUNGEON_BRICK_GREEN: TileStyle("Green dungeon brick", "#3f7359", "brick"),
+    Tile.DUNGEON_BRICK_PINK: TileStyle("Pink dungeon brick", "#8a4c78", "brick"),
+    Tile.CRACKED_DUNGEON_BRICK: TileStyle("Cracked dungeon brick", "#2c4161", "brick"),
+    Tile.SPIKE: TileStyle("Dungeon spike", "#9aa5b5", "metal"),
+    Tile.WOOD: TileStyle("Wood", "#8b603b", "wood"),
+    Tile.GIANT_MUSHROOM: TileStyle("Giant glowing mushroom", "#5670eb", "plant"),
 }
 
 WALL_COLORS: dict[Wall, str] = {
@@ -210,6 +259,107 @@ WALL_COLORS: dict[Wall, str] = {
     Wall.SKY: "#596d76",
     Wall.OBSIDIAN: "#281f33",
     Wall.HELLSTONE: "#542c2c",
+    Wall.DUNGEON_GREEN: "#244736",
+    Wall.DUNGEON_PINK: "#542d49",
+    Wall.WOOD: "#593e28",
+    Wall.CLOUD: "#8fa2b8",
 }
 
 BIOME_NAMES = {biome: biome.name.replace("_", " ").title() for biome in Biome}
+
+# Terraria 1.4.5.7 TileID.Sets.SpreadsCorruption / SpreadsCrimson / SpreadsHallow
+CORRUPTION_TILES: tuple[Tile, ...] = (
+    Tile.EBONSTONE,
+    Tile.CORRUPT_GRASS,
+    Tile.EBONSAND,
+    Tile.CORRUPT_HARDENED_SAND,
+    Tile.CORRUPT_SANDSTONE,
+    Tile.PURPLE_ICE,
+    Tile.CORRUPT_JUNGLE_GRASS,
+    Tile.CORRUPT_THORNS,
+)
+CRIMSON_TILES: tuple[Tile, ...] = (
+    Tile.CRIMSTONE,
+    Tile.CRIMSON_GRASS,
+    Tile.CRIMSAND,
+    Tile.CRIMSON_HARDENED_SAND,
+    Tile.CRIMSON_SANDSTONE,
+    Tile.RED_ICE,
+    Tile.CRIMSON_JUNGLE_GRASS,
+    Tile.CRIMSON_THORNS,
+)
+HALLOW_TILES: tuple[Tile, ...] = (
+    Tile.PEARLSTONE,
+    Tile.HALLOW_GRASS,
+    Tile.PEARLSAND,
+    Tile.HALLOW_HARDENED_SAND,
+    Tile.HALLOW_SANDSTONE,
+    Tile.PINK_ICE,
+)
+DUNGEON_TILES: tuple[Tile, ...] = (
+    Tile.DUNGEON_BRICK,
+    Tile.DUNGEON_BRICK_GREEN,
+    Tile.DUNGEON_BRICK_PINK,
+    Tile.CRACKED_DUNGEON_BRICK,
+)
+DUNGEON_WALLS: tuple[Wall, ...] = (
+    Wall.DUNGEON,
+    Wall.DUNGEON_GREEN,
+    Wall.DUNGEON_PINK,
+)
+
+# Terraria 1.4.5.7 WorldGen.hardUpdateWorld / WorldGen.Convert material maps.
+# Note: Dirt, Mud, and Snow NEVER convert directly to stone in Terraria.
+INFECTED_TILE_MAP: dict[Biome, dict[Tile, Tile]] = {
+    Biome.CORRUPTION: {
+        Tile.STONE: Tile.EBONSTONE,
+        Tile.GRASS: Tile.CORRUPT_GRASS,
+        Tile.SAND: Tile.EBONSAND,
+        Tile.HARDENED_SAND: Tile.CORRUPT_HARDENED_SAND,
+        Tile.SANDSTONE: Tile.CORRUPT_SANDSTONE,
+        Tile.ICE: Tile.PURPLE_ICE,
+        Tile.JUNGLE_GRASS: Tile.CORRUPT_JUNGLE_GRASS,
+    },
+    Biome.CRIMSON: {
+        Tile.STONE: Tile.CRIMSTONE,
+        Tile.GRASS: Tile.CRIMSON_GRASS,
+        Tile.SAND: Tile.CRIMSAND,
+        Tile.HARDENED_SAND: Tile.CRIMSON_HARDENED_SAND,
+        Tile.SANDSTONE: Tile.CRIMSON_SANDSTONE,
+        Tile.ICE: Tile.RED_ICE,
+        Tile.JUNGLE_GRASS: Tile.CRIMSON_JUNGLE_GRASS,
+    },
+    Biome.HALLOW: {
+        Tile.STONE: Tile.PEARLSTONE,
+        Tile.GRASS: Tile.HALLOW_GRASS,
+        Tile.SAND: Tile.PEARLSAND,
+        Tile.HARDENED_SAND: Tile.HALLOW_HARDENED_SAND,
+        Tile.SANDSTONE: Tile.HALLOW_SANDSTONE,
+        Tile.ICE: Tile.PINK_ICE,
+    },
+}
+
+PURIFY_TILE_MAP: dict[Tile, Tile] = {
+    Tile.EBONSTONE: Tile.STONE,
+    Tile.CRIMSTONE: Tile.STONE,
+    Tile.PEARLSTONE: Tile.STONE,
+    Tile.CORRUPT_GRASS: Tile.GRASS,
+    Tile.CRIMSON_GRASS: Tile.GRASS,
+    Tile.HALLOW_GRASS: Tile.GRASS,
+    Tile.EBONSAND: Tile.SAND,
+    Tile.CRIMSAND: Tile.SAND,
+    Tile.PEARLSAND: Tile.SAND,
+    Tile.CORRUPT_HARDENED_SAND: Tile.HARDENED_SAND,
+    Tile.CRIMSON_HARDENED_SAND: Tile.HARDENED_SAND,
+    Tile.HALLOW_HARDENED_SAND: Tile.HARDENED_SAND,
+    Tile.CORRUPT_SANDSTONE: Tile.SANDSTONE,
+    Tile.CRIMSON_SANDSTONE: Tile.SANDSTONE,
+    Tile.HALLOW_SANDSTONE: Tile.SANDSTONE,
+    Tile.PURPLE_ICE: Tile.ICE,
+    Tile.RED_ICE: Tile.ICE,
+    Tile.PINK_ICE: Tile.ICE,
+    Tile.CORRUPT_JUNGLE_GRASS: Tile.JUNGLE_GRASS,
+    Tile.CRIMSON_JUNGLE_GRASS: Tile.JUNGLE_GRASS,
+    Tile.CORRUPT_THORNS: Tile.AIR,
+    Tile.CRIMSON_THORNS: Tile.AIR,
+}

@@ -18,7 +18,7 @@ from terraexplorer.fidelity.structures import components, extract_structures
 from terraexplorer.fidelity.world import import_world
 from terraexplorer.pipeline import generate_world
 from terraexplorer.render import render_world
-from terraexplorer.tiles import Tile, Wall
+from terraexplorer.tiles import DUNGEON_TILES, DUNGEON_WALLS, Tile, Wall
 
 
 def measure(present, surface, layers, liquid, structures):
@@ -77,16 +77,14 @@ def generated_metrics(world):
     natural[:120] = False
     surface = np.argmax(natural, axis=0)
     structures = []
-    for name, tile, wall in (
-        ("dungeon", Tile.DUNGEON_BRICK, Wall.DUNGEON),
-        ("temple", Tile.LIHZAHRD_BRICK, Wall.LIHZAHRD),
-        ("living_tree_group", Tile.LIVING_WOOD, None),
+    for name, tiles_tuple, walls_tuple in (
+        ("dungeon", DUNGEON_TILES, DUNGEON_WALLS),
+        ("temple", (Tile.LIHZAHRD_BRICK,), (Wall.LIHZAHRD,)),
+        ("living_tree_group", (Tile.LIVING_WOOD, Tile.LEAF), ()),
     ):
-        mask = world.tiles == tile
-        if wall is not None:
-            mask |= world.walls == wall
-        else:
-            mask |= world.tiles == Tile.LEAF
+        mask = np.isin(world.tiles, tiles_tuple)
+        if walls_tuple:
+            mask |= np.isin(world.walls, walls_tuple)
         for cells in components(mask, diagonal=name == "living_tree_group"):
             if len(cells) < 100:
                 continue

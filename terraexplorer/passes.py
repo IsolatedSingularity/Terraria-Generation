@@ -260,7 +260,23 @@ _APPROXIMATED_HANDLERS: dict[str, str] = {
 }
 
 
-def _phase_for(index: int) -> Phase:
+_SEMANTIC_STRUCTURE_PASSES = frozenset(
+    {
+        "Buried Chests",
+        "Spider Caves",
+        "Gem Caves",
+        "Temple",
+        "Floating Island Houses",
+        "Hellforge",
+        "Lihzahrd Altars",
+        "Micro Biomes",
+    }
+)
+
+
+def _phase_for(index: int, name: str) -> Phase:
+    if name in _SEMANTIC_STRUCTURE_PASSES:
+        return Phase.STRUCTURES
     if index <= 16:
         return Phase.TERRAIN
     if index <= 32:
@@ -284,7 +300,7 @@ def _build_specs() -> tuple[PassSpec, ...]:
         else:
             fidelity = Fidelity.DOCUMENTED
             handler = None
-        specs.append(PassSpec(index, name, _phase_for(index), fidelity, handler))
+        specs.append(PassSpec(index, name, _phase_for(index, name), fidelity, handler))
     return tuple(specs)
 
 

@@ -320,10 +320,106 @@ def test_phase_controls_skip_optional_pass_groups() -> None:
     enabled = tuple(phase.value for phase in Phase if phase is not Phase.STRUCTURES)
     world = generate_world(WorldConfig(seed="phase-control", enabled_phases=enabled))
 
-    assert not any(marker.kind == "Dungeon" for marker in world.structures)
+    marker_kinds = {marker.kind for marker in world.structures}
+    assert not (
+        marker_kinds
+        & {
+            "Dungeon",
+            "Jungle temple",
+            "Underground cabin",
+            "Spider cave",
+            "Gem cave",
+            "Minecart track",
+        }
+    )
+    assert not np.any(world.tiles == Tile.HELLFORGE)
     disabled = [result for result in world.pass_results if result.phase == Phase.STRUCTURES]
     assert disabled
     assert all("disabled" in result.note for result in disabled)
+
+
+def test_hardmode_spread_never_converts_buried_dirt_to_stone() -> None:
+    world = GeneratedWorld.empty(WorldConfig(seed="no-dirt-to-stone", evil=Evil.CORRUPTION))
+    world.tiles[:] = Tile.DIRT
+    world.tiles[:5, :] = Tile.AIR
+    world.surface[:] = 5
+    world.biomes[:] = Biome.FOREST
+    world.metadata["hardmode"] = True
+    # Put Ebonstone deep inside solid buried Dirt and Corrupt Grass on the exposed top.
+    world.tiles[30, 30] = Tile.EBONSTONE
+    world.biomes[30, 30] = Biome.CORRUPTION
+    world.tiles[5, 30] = Tile.CORRUPT_GRASS
+    world.biomes[5, 30] = Biome.CORRUPTION
+
+    rng = np.random.default_rng(1234)
+    advance_biome_spread(world, rng, iterations=12, grow_thorns=False)
+
+    # Buried Dirt around (30, 30) must NEVER turn into Ebonstone.
+    assert np.count_nonzero(world.tiles == Tile.EBONSTONE) == 1
+    # Exposed surface Dirt along row 5 grows Corrupt Grass via SpreadGrass.
+    assert np.count_nonzero(world.tiles[5, :] == Tile.CORRUPT_GRASS) > 3
+
+
+def test_hardmode_spread_preserves_distinct_biome_material_variants() -> None:
+    world = GeneratedWorld.empty(WorldConfig(seed="material-variants", evil=Evil.CORRUPTION))
+    world.tiles[:] = Tile.AIR
+    world.biomes[:] = Biome.FOREST
+    world.metadata["hardmode"] = True
+    hosts = (
+        Tile.STONE,
+        Tile.SAND,
+        Tile.HARDENED_SAND,
+        Tile.SANDSTONE,
+        Tile.ICE,
+        Tile.JUNGLE_GRASS,
+    )
+    expected_evil = (
+        Tile.EBONSTONE,
+        Tile.EBONSAND,
+        Tile.CORRUPT_HARDENED_SAND,
+        Tile.CORRUPT_SANDSTONE,
+        Tile.PURPLE_ICE,
+        Tile.CORRUPT_JUNGLE_GRASS,
+    )
+    expected_hallow = (
+        Tile.PEARLSTONE,
+        Tile.PEARLSAND,
+        Tile.HALLOW_HARDENED_SAND,
+        Tile.HALLOW_SANDSTONE,
+        Tile.PINK_ICE,
+        Tile.JUNGLE_GRASS,  # Hallow never converts Jungle Grass
+    )
+    for idx, host in enumerate(hosts):
+        row = 10 + idx * 10
+        world.tiles[row, 10] = Tile.EBONSTONE
+        world.biomes[row, 10] = Biome.CORRUPTION
+        world.tiles[row, 13] = host
+        world.tiles[row, 40] = Tile.PEARLSTONE
+        world.biomes[row, 40] = Biome.HALLOW
+        world.tiles[row, 43] = host
+
+    advance_biome_spread(world, OffsetRng(dx=3))
+
+    for idx, (e_tile, h_tile) in enumerate(zip(expected_evil, expected_hallow, strict=True)):
+        row = 10 + idx * 10
+        assert world.tiles[row, 13] == e_tile
+        assert world.tiles[row, 43] == h_tile
+
+
+def test_chlorophyte_grows_in_mud_and_purifies_nearby_evil() -> None:
+    world = GeneratedWorld.empty(WorldConfig(seed="chloro-active", evil=Evil.CORRUPTION))
+    world.tiles[:] = Tile.MUD
+    world.biomes[:] = Biome.JUNGLE
+    world.metadata["hardmode"] = True
+    world.tiles[40, 40] = Tile.CHLOROPHYTE
+    world.tiles[40, 43] = Tile.EBONSTONE
+    world.biomes[40, 43] = Biome.CORRUPTION
+
+    rng = np.random.default_rng(77)
+    advance_biome_spread(world, rng, iterations=20, grow_thorns=False)
+
+    assert np.count_nonzero(world.tiles == Tile.CHLOROPHYTE) > 1
+    assert world.tiles[40, 43] == Tile.STONE
 
 
 def test_terrain_baseline_cannot_be_disabled_by_api_callers() -> None:

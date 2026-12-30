@@ -14,11 +14,21 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from scripts.media_views import crop_world, detail, overview
 from terraexplorer.config import Evil, WorldConfig, WorldScale
 from terraexplorer.generation import advance_biome_spread, apply_hardmode
-from terraexplorer.model import GeneratedWorld, StructureMarker
+from terraexplorer.model import GeneratedWorld
 from terraexplorer.pipeline import TerraExplorerPipeline, generate_world
 from terraexplorer.render import GENERATION_MILESTONES, add_title_bar, render_world
+from terraexplorer.source_generation import apply_meteorite
 from terraexplorer.spawn_opportunity import ground_candidate_mass
-from terraexplorer.tiles import Biome, Liquid, Tile, Wall
+from terraexplorer.tiles import (
+    CORRUPTION_TILES,
+    CRIMSON_TILES,
+    HALLOW_TILES,
+    INFECTED_TILE_MAP,
+    Biome,
+    Liquid,
+    Tile,
+    Wall,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 MEDIA = ROOT / "docs" / "media"
@@ -41,7 +51,7 @@ README_EXTRA_MILESTONES = {
 }
 
 
-def font(size: int, bold: bool = False) -> ImageFont.ImageFont:
+def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = (
         ("seguisb.ttf", "DejaVuSans-Bold.ttf") if bold else ("segoeui.ttf", "DejaVuSans.ttf")
     )
@@ -51,6 +61,14 @@ def font(size: int, bold: bool = False) -> ImageFont.ImageFont:
         except OSError:
             pass
     return ImageFont.load_default()
+
+
+def _quantize_frames(frames: list[Image.Image]) -> list[Image.Image]:
+    """Quantize frames with crisp nearest-color mapping for clean, compact GIFs."""
+    return [
+        frame.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        for frame in frames
+    ]
 
 
 def build_icon() -> None:
@@ -145,13 +163,14 @@ def _large_reference_world() -> GeneratedWorld:
 
 def _meteor_site(world: GeneratedWorld) -> int:
     width = world.shape[1]
-    border = 150 if width >= 1000 else 12
+    border = 220 if width >= 1000 else 12
     spawn = int(world.metadata.get("spawn_x", width // 2))
     exclusion = round(width * 0.08)
     protected = [
         marker
         for marker in world.structures
-        if marker.kind in {"Dungeon", "Jungle temple", "Floating island", "Aether"}
+        if marker.kind
+        in {"Dungeon", "Jungle temple", "Floating island", "Floating lake", "Aether", "Living tree"}
     ]
     candidates: list[int] = []
     for x in range(border, width - border):
@@ -159,20 +178,20 @@ def _meteor_site(world: GeneratedWorld) -> int:
             continue
         surface_y = int(world.surface[x])
         if any(
-            marker.x - 36 <= x <= marker.x + marker.width + 36
-            and marker.y - 36 <= surface_y <= marker.y + marker.height + 36
+            marker.x - 45 <= x <= marker.x + marker.width + 45
+            and marker.y - 45 <= surface_y <= marker.y + marker.height + 45
             for marker in protected
         ):
             continue
-        y0 = max(0, surface_y - 15)
-        y1 = min(world.shape[0], surface_y + 15)
-        x0 = max(0, x - 15)
-        x1 = min(width, x + 15)
+        y0 = max(0, surface_y - 18)
+        y1 = min(world.shape[0], surface_y + 18)
+        x0 = max(0, x - 18)
+        x1 = min(width, x + 18)
         liquid_tiles = np.count_nonzero(world.liquid_amount[y0:y1, x0:x1])
         cloud_tiles = np.count_nonzero(
             np.isin(world.tiles[y0:y1, x0:x1], (Tile.CLOUD, Tile.RAIN_CLOUD))
         )
-        if liquid_tiles < 25 and cloud_tiles == 0:
+        if liquid_tiles < 20 and cloud_tiles == 0:
             candidates.append(x)
     if not candidates:
         return int(np.clip(width * 0.28, border, width - border - 1))
@@ -181,28 +200,11 @@ def _meteor_site(world: GeneratedWorld) -> int:
 
 
 def _with_media_meteorite(source: GeneratedWorld) -> GeneratedWorld:
+    """Apply source-accurate WorldGen.meteor crater geometry (WorldGen.cs:6690-6740)."""
     world = _clone_world(source)
     x = _meteor_site(world)
-    y = int(world.surface[x])
-    radius_x, radius_y = (9, 6) if world.config.scale is WorldScale.PREVIEW else (70, 36)
-    y0 = max(0, y - radius_y)
-    y1 = min(world.shape[0], y + radius_y + 1)
-    x0 = max(0, x - radius_x)
-    x1 = min(world.shape[1], x + radius_x + 1)
-    yy, xx = np.ogrid[y0:y1, x0:x1]
-    outer = ((xx - x) / radius_x) ** 2 + ((yy - y) / radius_y) ** 2 <= 1.0
-    inner = ((xx - x) / max(1, radius_x * 0.58)) ** 2 + (
-        (yy - (y - radius_y * 0.12)) / max(1, radius_y * 0.55)
-    ) ** 2 <= 1.0
-    local_tiles = world.tiles[y0:y1, x0:x1]
-    local_liquid = world.liquid_amount[y0:y1, x0:x1]
-    local_kind = world.liquid_kind[y0:y1, x0:x1]
-    local_tiles[outer] = Tile.METEORITE
-    local_tiles[inner] = Tile.AIR
-    local_liquid[outer] = 0
-    local_kind[outer] = Liquid.NONE
-    world.structures.append(StructureMarker("Meteorite", x0, y0, x1 - x0, y1 - y0, "M"))
-    world.metadata["media_meteorite_x"] = x
+    rng = np.random.default_rng(world.config.seed_value ^ 0x4D455446)
+    apply_meteorite(world, x, rng)
     return world
 
 
@@ -217,7 +219,7 @@ def _save_readme_generation_gif(config: WorldConfig, path: Path) -> None:
             return
         frames.append(
             add_title_bar(
-                overview(world),
+                overview(world, size=(1120, 320)),
                 spec.name,
                 spec.phase.value,
             )
@@ -227,25 +229,34 @@ def _save_readme_generation_gif(config: WorldConfig, path: Path) -> None:
     meteor_world = _with_media_meteorite(final_world)
     frames.append(
         add_title_bar(
-            overview(meteor_world),
+            overview(meteor_world, size=(1120, 320)),
             "METEORITE IMPACT",
-            "post-generation world event",
+            "post-generation WorldGen.meteor crater",
         )
     )
-    frames[0].save(
+    qframes = _quantize_frames(frames)
+    qframes[0].save(
         path,
         save_all=True,
-        append_images=frames[1:],
-        duration=[420] * (len(frames) - 1) + [2000],
+        append_images=qframes[1:],
+        duration=[400] * (len(qframes) - 1) + [2200],
         loop=0,
         optimize=True,
         disposal=2,
     )
 
 
-def _marker_anchor(world: GeneratedWorld, kind: str) -> tuple[int, int]:
+def _marker_anchor(
+    world: GeneratedWorld, kind: str, *, prefer: str = "largest"
+) -> tuple[int, int] | None:
     markers = [marker for marker in world.structures if marker.kind == kind]
-    marker = max(markers, key=lambda item: item.width * item.height)
+    if not markers:
+        return None
+    if prefer == "median_x":
+        ordered = sorted(markers, key=lambda item: item.x + item.width // 2)
+        marker = ordered[len(ordered) // 2]
+    else:
+        marker = max(markers, key=lambda item: item.width * item.height)
     return marker.x + marker.width // 2, marker.y + marker.height // 2
 
 
@@ -256,150 +267,235 @@ def _mask_anchor(mask: np.ndarray) -> tuple[int, int]:
     return round(float(component[:, 1].mean())), round(float(component[:, 0].mean()))
 
 
-def _draw_label_group(
+def _solve_non_crossing_x(
+    anchors: list[float],
+    widths: list[float],
+    min_x: float,
+    max_x: float,
+    gap: float = 16.0,
+) -> list[float]:
+    """1D monotone solver keeping labels close to true anchor x with zero crossovers."""
+    if not anchors:
+        return []
+    centers = list(anchors)
+    n = len(centers)
+    for _ in range(40):
+        # Clamp within canvas margin.
+        for i in range(n):
+            half = widths[i] * 0.5
+            centers[i] = max(min_x + half, min(max_x - half, centers[i]))
+        # Push overlapping adjacent labels apart while preserving left-to-right order.
+        changed = False
+        for i in range(n - 1):
+            needed = (widths[i] + widths[i + 1]) * 0.5 + gap
+            dist = centers[i + 1] - centers[i]
+            if dist < needed:
+                shift = (needed - dist) * 0.52
+                centers[i] -= shift
+                centers[i + 1] += shift
+                changed = True
+        if not changed:
+            break
+    # Final clamp pass right-to-left then left-to-right.
+    centers[0] = max(min_x + widths[0] * 0.5, centers[0])
+    for i in range(1, n):
+        needed = (widths[i - 1] + widths[i]) * 0.5 + gap
+        centers[i] = max(centers[i], centers[i - 1] + needed)
+    centers[-1] = min(max_x - widths[-1] * 0.5, centers[-1])
+    for i in range(n - 2, -1, -1):
+        needed = (widths[i] + widths[i + 1]) * 0.5 + gap
+        centers[i] = min(centers[i], centers[i + 1] - needed)
+    return centers
+
+
+def _draw_corner_frame(
     draw: ImageDraw.ImageDraw,
-    items: list[tuple[str, tuple[int, int]]],
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    color: str,
+    arm: int = 8,
+) -> None:
+    """Subtle tactical corner brackets instead of noisy solid rectangles."""
+    arm = max(3, min(arm, (x1 - x0) // 2, (y1 - y0) // 2))
+    # Top-left
+    draw.line((x0, y0, x0 + arm, y0), fill=color, width=2)
+    draw.line((x0, y0, x0, y0 + arm), fill=color, width=2)
+    # Top-right
+    draw.line((x1 - arm, y0, x1, y0), fill=color, width=2)
+    draw.line((x1, y0, x1, y0 + arm), fill=color, width=2)
+    # Bottom-left
+    draw.line((x0, y1, x0 + arm, y1), fill=color, width=2)
+    draw.line((x0, y1 - arm, x0, y1), fill=color, width=2)
+    # Bottom-right
+    draw.line((x1 - arm, y1, x1, y1), fill=color, width=2)
+    draw.line((x1, y1 - arm, x1, y1), fill=color, width=2)
+
+
+def _draw_clean_callout_row(
+    draw: ImageDraw.ImageDraw,
+    items: list[tuple[str, tuple[int, int], str]],
     *,
     world_shape: tuple[int, int],
     image_box: tuple[int, int, int, int],
     side: str,
 ) -> None:
+    """Draw strictly non-crossing orthogonal elbow callouts above or below the map."""
     image_x, image_y, image_width, image_height = image_box
     world_height, world_width = world_shape
-    label_font = font(13, bold=True)
+    label_font = font(12, bold=True)
+
+    # Sort strictly by horizontal anchor position to guarantee zero line crossings.
     sorted_items = sorted(items, key=lambda item: item[1][0])
-    rows = (sorted_items[::2], sorted_items[1::2])
-    for row_index, row in enumerate(rows):
-        if not row:
-            continue
-        spacing = image_width / len(row)
-        for index, (label, (world_x, world_y)) in enumerate(row):
-            anchor_x = image_x + round(world_x / world_width * image_width)
-            anchor_y = image_y + round(world_y / world_height * image_height)
-            label_x = image_x + round((index + 0.5) * spacing)
-            if side == "top":
-                text_y = 48 + row_index * 27
-                line_y = image_y - 7
-            else:
-                text_y = image_y + image_height + 25 + row_index * 27
-                line_y = image_y + image_height + 7
-            draw.line((anchor_x, anchor_y, label_x, line_y), fill=GOLD, width=1)
-            draw.rectangle(
-                (anchor_x - 4, anchor_y - 4, anchor_x + 4, anchor_y + 4),
-                outline=GOLD,
-                width=2,
-            )
-            bounds = draw.textbbox((0, 0), label, font=label_font)
-            draw.text(
-                (label_x - (bounds[2] - bounds[0]) / 2, text_y),
-                label,
-                fill=TEXT,
-                font=label_font,
-            )
+    anchors = [image_x + wx / world_width * image_width for _, (wx, _), _ in sorted_items]
+    widths = [float(draw.textlength(label, font=label_font)) for label, _, _ in sorted_items]
+    label_xs = _solve_non_crossing_x(
+        anchors,
+        widths,
+        min_x=float(image_x - 24),
+        max_x=float(image_x + image_width + 24),
+        gap=18.0,
+    )
+
+    for (label, (wx, wy), accent), lx in zip(sorted_items, label_xs, strict=True):
+        ax = image_x + round(wx / world_width * image_width)
+        ay = image_y + round(wy / world_height * image_height)
+        lx_i = round(lx)
+        if side == "top":
+            elbow_y = image_y - 16
+            text_y = image_y - 38
+            stem_end = image_y - 20
+        else:
+            elbow_y = image_y + image_height + 16
+            text_y = image_y + image_height + 24
+            stem_end = image_y + image_height + 20
+
+        # Orthogonal elbow line: straight vertical from anchor to margin, then clean elbow.
+        draw.line((ax, ay, ax, elbow_y), fill=accent, width=1)
+        draw.line((ax, elbow_y, lx_i, elbow_y), fill=accent, width=1)
+        draw.line((lx_i, elbow_y, lx_i, stem_end), fill=accent, width=1)
+        draw.ellipse((ax - 3, ay - 3, ax + 3, ay + 3), fill=BG, outline=accent, width=2)
+
+        tw = draw.textlength(label, font=label_font)
+        draw.text((lx_i - tw / 2, text_y), label, fill=TEXT, font=label_font)
 
 
 def _build_feature_distribution(world: GeneratedWorld) -> Image.Image:
     rendered = render_world(
         world,
         scale=1,
-        biome_overlay=True,
+        biome_overlay=False,
         markers=False,
         material_texture=False,
     ).resize((1400, 400), Image.Resampling.NEAREST)
-    canvas = Image.new("RGB", (1560, 650), BG)
-    canvas.paste(rendered, (80, 120))
+    canvas = Image.new("RGB", (1560, 620), BG)
+    canvas.paste(rendered, (80, 114))
     draw = ImageDraw.Draw(canvas)
-    title_font = font(24, bold=True)
-    title = f"FEATURE DISTRIBUTION | {LARGE_WORLD_SEED.upper()}"
-    title_width = draw.textlength(title, font=title_font)
-    draw.text(((canvas.width - title_width) / 2, 8), title, fill=TEXT, font=title_font)
 
-    bounded_kinds = {
-        "Aether",
-        "Dungeon",
-        "Floating island",
-        "Gem cave",
-        "Glowing mushroom",
-        "Granite biome",
-        "Hive",
-        "Jungle temple",
-        "Living tree",
-        "Meteorite",
-        "Minecart track",
-        "Pyramid",
-        "Ruined house",
-        "Spider cave",
-        "Underground cabin",
-        "Underground ocean",
+    # Crisp subtle frame around the panoramic map.
+    draw.rectangle((79, 113, 1480, 514), outline="#263449", width=1)
+
+    title_font = font(22, bold=True)
+    title = f"FEATURE DISTRIBUTION | {LARGE_WORLD_SEED.upper()}"
+    draw.text(
+        ((canvas.width - draw.textlength(title, font=title_font)) / 2, 12),
+        title,
+        fill=TEXT,
+        font=title_font,
+    )
+
+    # Draw tactical corner brackets ONLY for hero landmarks (no 60-box clutter!).
+    hero_styles = {
+        "Dungeon": "#6ea3e2",
+        "Jungle temple": "#e0a85a",
+        "Aether": "#c9a0ef",
+        "Pyramid": "#e4c26b",
+        "Living tree": "#71c16b",
+        "Floating island": "#9bc6e5",
+        "Floating lake": "#5db3e6",
+        "Meteorite": "#c784b8",
+        "Underground ocean": "#4da6d9",
     }
     for marker in world.structures:
-        if marker.kind not in bounded_kinds:
+        color = hero_styles.get(marker.kind)
+        if color is None:
             continue
         x0 = 80 + round(marker.x / world.shape[1] * 1400)
         x1 = 80 + round((marker.x + marker.width) / world.shape[1] * 1400)
-        y0 = 120 + round(marker.y / world.shape[0] * 400)
-        y1 = 120 + round((marker.y + marker.height) / world.shape[0] * 400)
-        draw.rectangle((x0, y0, max(x0 + 2, x1), max(y0 + 2, y1)), outline=GOLD, width=1)
+        y0 = 114 + round(marker.y / world.shape[0] * 400)
+        y1 = 114 + round((marker.y + marker.height) / world.shape[0] * 400)
+        _draw_corner_frame(draw, x0, y0, max(x0 + 6, x1), max(y0 + 6, y1), color, arm=7)
 
     spawn_x = int(world.metadata["spawn_x"])
     snow_x = int(world.metadata["snow_x"])
     desert_x = int(world.metadata["desert_x"])
     jungle_x = int(world.metadata["jungle_x"])
     meteor_x = int(world.metadata["media_meteorite_x"])
-    top_items = [
-        ("WEST OCEAN", (140, int(world.surface[140]))),
-        ("FLOATING ISLANDS", _marker_anchor(world, "Floating island")),
-        ("LIVING TREES", _marker_anchor(world, "Living tree")),
-        ("SNOW", (snow_x, int(world.surface[snow_x]) + 40)),
-        ("DUNGEON", _marker_anchor(world, "Dungeon")),
-        ("METEORITE", (meteor_x, int(world.surface[meteor_x]))),
-        ("SPAWN FOREST", (spawn_x, int(world.surface[spawn_x]))),
-        ("PYRAMID", _marker_anchor(world, "Pyramid")),
-        ("DESERT", (desert_x, int(world.surface[desert_x]) + 60)),
-        ("JUNGLE", (jungle_x, int(world.surface[jungle_x]) + 80)),
-        ("EAST OCEAN", (world.shape[1] - 140, int(world.surface[-140]))),
+
+    top_candidates = [
+        ("WEST OCEAN", (120, int(world.surface[120])), "#5db3e6"),
+        ("LIVING TREE", _marker_anchor(world, "Living tree"), "#71c16b"),
+        ("METEORITE", (meteor_x, int(world.surface[meteor_x])), "#c784b8"),
+        ("FLOATING ISLANDS", _marker_anchor(world, "Floating island"), "#9bc6e5"),
+        ("CLOUD LAKE", _marker_anchor(world, "Floating lake"), "#5db3e6"),
+        ("PYRAMID", _marker_anchor(world, "Pyramid"), "#e4c26b"),
+        ("SPAWN FOREST", (spawn_x, int(world.surface[spawn_x])), GOLD),
+        ("SNOW", (snow_x, int(world.surface[snow_x]) + 35), "#a9d9e8"),
+        ("DUNGEON", _marker_anchor(world, "Dungeon"), "#6ea3e2"),
+        ("EAST OCEAN", (world.shape[1] - 120, int(world.surface[-120])), "#5db3e6"),
     ]
-    west = slice(0, 420)
-    water_rows = np.arange(world.shape[0])[:, None] > world.layers.world_surface
-    ocean_cave = (
-        (world.liquid_kind[:, west] == Liquid.WATER)
-        & (world.liquid_amount[:, west] > 0)
-        & water_rows
-    )
-    ocean_x, ocean_y = (
-        _marker_anchor(world, "Underground ocean")
-        if any(marker.kind == "Underground ocean" for marker in world.structures)
-        else _mask_anchor(ocean_cave)
-    )
-    bottom_items = [
-        ("UNDERGROUND OCEAN", (ocean_x, ocean_y)),
-        ("GRANITE", _mask_anchor(world.tiles == Tile.GRANITE)),
-        ("GLOWING MUSHROOM", _mask_anchor(world.biomes == Biome.MUSHROOM)),
-        ("SPIDER NEST", _marker_anchor(world, "Spider cave")),
-        ("AETHER", _marker_anchor(world, "Aether")),
-        ("HIVES", _mask_anchor(world.walls == Wall.HIVE)),
-        ("MINECART TRACKS", _marker_anchor(world, "Minecart track")),
-        ("CORRUPTION", _mask_anchor(world.biomes == Biome.CORRUPTION)),
-        ("HALLOW", _mask_anchor(world.biomes == Biome.HALLOW)),
-        ("JUNGLE TEMPLE", _marker_anchor(world, "Jungle temple")),
-        ("GEM CAVES", _marker_anchor(world, "Gem cave")),
-        ("UNDERGROUND CABINS", _marker_anchor(world, "Underground cabin")),
-        ("RUINED HOUSES", _marker_anchor(world, "Ruined house")),
+    top_items = [(lbl, pt, col) for lbl, pt, col in top_candidates if pt is not None]
+
+    evil_mask = np.isin(world.tiles, CORRUPTION_TILES + CRIMSON_TILES)
+    hallow_mask = np.isin(world.tiles, HALLOW_TILES)
+    bottom_candidates = [
+        ("AETHER", _marker_anchor(world, "Aether"), "#c9a0ef"),
+        ("JUNGLE", (max(500, jungle_x - 180), int(world.layers.rock_layer + 120)), "#55b56a"),
+        ("JUNGLE TEMPLE", _marker_anchor(world, "Jungle temple"), "#e0a85a"),
+        ("HIVES", _marker_anchor(world, "Hive", prefer="median_x"), "#d99b38"),
+        ("DESERT", (desert_x, int(world.layers.rock_layer + 80)), "#d8bd75"),
+        ("CORRUPTION", _mask_anchor(evil_mask) if np.any(evil_mask) else None, "#a06cd5"),
+        ("RUINED HOUSES", _marker_anchor(world, "Ruined house", prefer="median_x"), "#f07b42"),
+        (
+            "GLOWING MUSHROOM",
+            _marker_anchor(world, "Glowing mushroom", prefer="median_x"),
+            "#707df0",
+        ),
+        ("HALLOW", _mask_anchor(hallow_mask) if np.any(hallow_mask) else None, "#e0a1d4"),
+        ("UNDERGROUND OCEAN", _marker_anchor(world, "Underground ocean"), "#4da6d9"),
     ]
-    image_box = (80, 120, 1400, 400)
-    _draw_label_group(
-        draw,
-        top_items,
-        world_shape=world.shape,
-        image_box=image_box,
-        side="top",
+    bottom_items = [(lbl, pt, col) for lbl, pt, col in bottom_candidates if pt is not None]
+
+    image_box = (80, 114, 1400, 400)
+    _draw_clean_callout_row(
+        draw, top_items, world_shape=world.shape, image_box=image_box, side="top"
     )
-    _draw_label_group(
-        draw,
-        bottom_items,
-        world_shape=world.shape,
-        image_box=image_box,
-        side="bottom",
+    _draw_clean_callout_row(
+        draw, bottom_items, world_shape=world.shape, image_box=image_box, side="bottom"
+    )
+
+    # Compact footer tally for repeated minor structures (instead of visual box clutter).
+    counts = {}
+    for m in world.structures:
+        counts[m.kind] = counts.get(m.kind, 0) + 1
+    summary = (
+        f"4200 x 1200 Small World  |  "
+        f"{counts.get('Underground cabin', 0)} Cabins  ·  "
+        f"{counts.get('Minecart track', 0)} Minecart Tracks  ·  "
+        f"{counts.get('Ruined house', 0)} Ruined Houses  ·  "
+        f"{counts.get('Hive', 0)} Hives  ·  "
+        f"{counts.get('Glowing mushroom', 0)} Mushroom Caverns  ·  "
+        f"{counts.get('Granite biome', 0)} Granite  ·  "
+        f"{counts.get('Marble biome', 0)} Marble  ·  "
+        f"{counts.get('Spider cave', 0)} Spider Nests"
+    )
+    sum_font = font(12)
+    draw.text(
+        ((canvas.width - draw.textlength(summary, font=sum_font)) / 2, 586),
+        summary,
+        fill=MUTED,
+        font=sum_font,
     )
     return canvas
 
@@ -414,6 +510,42 @@ def build_world_media() -> None:
         MEDIA / "terraexplorer_world.png",
         optimize=True,
     )
+
+
+def _find_opposition_window(world: GeneratedWorld) -> tuple[int, int]:
+    """Locate a cavern window where Hardmode Evil and Hallow legs are approaching across Stone."""
+    evil_mask = np.isin(world.tiles, CORRUPTION_TILES + CRIMSON_TILES)
+    hallow_mask = np.isin(world.tiles, HALLOW_TILES)
+    best_score = -1.0
+    best_xy = (round(sum(world.metadata["hardmode_origins"]) / 2), world.layers.rock_layer + 220)
+    for y in range(world.layers.rock_layer + 80, world.layers.underworld - 90, 12):
+        e_xs = np.flatnonzero(evil_mask[y])
+        h_xs = np.flatnonzero(hallow_mask[y])
+        if not len(e_xs) or not len(h_xs):
+            continue
+        # Find inner opposing edges between Evil and Hallow.
+        if e_xs.mean() < h_xs.mean():
+            left_edge = int(e_xs.max())
+            right_edge = int(h_xs.min())
+        else:
+            left_edge = int(h_xs.max())
+            right_edge = int(e_xs.min())
+        gap = right_edge - left_edge
+        # Ideal visual gap: 25 to 95 tiles of convertible pure Stone between fronts!
+        if 18 <= gap <= 110:
+            cx = (left_edge + right_edge) // 2
+            stone_band = np.count_nonzero(
+                world.tiles[
+                    max(0, y - 50) : min(world.shape[0], y + 50),
+                    max(0, cx - 90) : min(world.shape[1], cx + 90),
+                ]
+                == Tile.STONE
+            )
+            score = stone_band - abs(gap - 52) * 35
+            if score > best_score:
+                best_score = score
+                best_xy = (cx, y)
+    return best_xy
 
 
 def build_idle_world_evolution() -> None:
@@ -446,180 +578,199 @@ def build_idle_world_evolution() -> None:
         rng = np.random.default_rng(config.seed_value ^ 0x1D1E5EED)
         if include_hallow:
             apply_hardmode(world, rng)
+            center_x, center_y = _find_opposition_window(world)
+            iters_per_frame = 5
         else:
             world.metadata["hardmode"] = True
+            # Frame the evil chasm's deep root where Ebonstone/Crimstone meets
+            # convertible Stone, Ice, Sand, and exposed Dirt caves so genuine
+            # 1.4.5.7 multi-material conversion is unmistakably active.
+            center_x = int(world.metadata["evil_x"])
+            evil_set = CORRUPTION_TILES if evil is Evil.CORRUPTION else CRIMSON_TILES
+            evil_mask = np.isin(world.tiles, evil_set)
+            hosts_mask = np.isin(
+                world.tiles,
+                (Tile.STONE, Tile.ICE, Tile.SAND, Tile.HARDENED_SAND, Tile.SANDSTONE),
+            )
+            ey_pts, ex_pts = np.nonzero(evil_mask)
+            best_xy = (center_x, world.layers.world_surface + 65)
+            if len(ey_pts):
+                best_score = -1
+                y_lo = max(110, int(ey_pts.min()) + 20)
+                y_hi = min(world.shape[0] - 110, int(ey_pts.max()) + 40)
+                x_lo = max(160, int(ex_pts.min()) - 20)
+                x_hi = min(world.shape[1] - 160, int(ex_pts.max()) + 20)
+                for cy in range(y_lo, y_hi + 1, 16):
+                    for cx in range(x_lo, x_hi + 1, 24):
+                        e_cnt = int(
+                            np.count_nonzero(evil_mask[cy - 60 : cy + 60, cx - 90 : cx + 90])
+                        )
+                        h_cnt = int(
+                            np.count_nonzero(hosts_mask[cy - 60 : cy + 60, cx - 90 : cx + 90])
+                        )
+                        if e_cnt >= 900 and h_cnt >= 2500:
+                            score = min(e_cnt, 5500) + min(h_cnt, 9000)
+                            if score > best_score:
+                                best_score = score
+                                best_xy = (cx, cy)
+            center_x, center_y = best_xy
+            iters_per_frame = 5
 
-        # A native-tile detail window keeps front motion legible. Include a
-        # 32-tile halo while evolving; only the interior is rendered.
-        center_x = int(world.metadata["evil_x"])
-        center_y = world.layers.world_surface + 35
-        if include_hallow:
-            center_y = world.layers.underworld - 40
-            # Fixed seed chosen for two native conversion legs close enough
-            # to share a detail view. No bands are painted into the crop.
-            center_x = round(sum(world.metadata["hardmode_origins"]) / 2)
         world = crop_world(world, center_x - 152, center_y - 102, 304, 204)
 
         frames: list[Image.Image] = []
-        captures = 9
+        captures = 11
+        evil_tile_set = CORRUPTION_TILES if evil is Evil.CORRUPTION else CRIMSON_TILES
         for capture_index in range(captures):
-            evil_tiles = (
-                (Tile.EBONSTONE, Tile.CORRUPT_GRASS)
-                if evil is Evil.CORRUPTION
-                else (Tile.CRIMSTONE, Tile.CRIMSON_GRASS)
+            inner_tiles = world.tiles[32:172, 32:272]
+            evil_count = int(np.count_nonzero(np.isin(inner_tiles, evil_tile_set)))
+            hallow_count = int(np.count_nonzero(np.isin(inner_tiles, HALLOW_TILES)))
+            subtitle = (
+                f"step {capture_index:02d} | 1.4.5.7 hardUpdateWorld + SpreadGrass | "
+                f"evil {evil_count:,}"
             )
-            evil_count = int(np.count_nonzero(np.isin(world.tiles, evil_tiles)))
-            hallow_count = int(
-                np.count_nonzero(np.isin(world.tiles, (Tile.PEARLSTONE, Tile.HALLOW_GRASS)))
-            )
-            subtitle = f"batch {capture_index:02d} | native Small-world crop | evil {evil_count:,}"
             if include_hallow:
-                subtitle += f" | Hallow {hallow_count:,} tiles"
+                subtitle += f" | Hallow {hallow_count:,}"
             frames.append(
                 add_title_bar(
-                    detail(world, 32, 32, 240, 140, 4),
+                    detail(world, 32, 32, 240, 140, 4, biome_overlay=False),
                     title,
                     subtitle,
                 )
             )
             if capture_index < captures - 1:
-                advance_biome_spread(world, rng, iterations=12)
+                advance_biome_spread(world, rng, iterations=iters_per_frame)
 
-        frames[0].save(
+        qframes = _quantize_frames(frames)
+        qframes[0].save(
             MEDIA / filename,
             save_all=True,
-            append_images=frames[1:],
-            duration=[620] * (len(frames) - 1) + [1800],
+            append_images=qframes[1:],
+            duration=[480] * (len(qframes) - 1) + [1800],
             loop=0,
             optimize=True,
             disposal=2,
         )
 
 
-_HAZARD_TILES = {
-    Biome.CORRUPTION: (Tile.EBONSTONE, Tile.CORRUPT_GRASS),
-    Biome.CRIMSON: (Tile.CRIMSTONE, Tile.CRIMSON_GRASS),
-    Biome.HALLOW: (Tile.PEARLSTONE, Tile.HALLOW_GRASS),
-}
-
-
 def _clear_media_hazards(world: GeneratedWorld) -> None:
-    stone_hazards = np.isin(world.tiles, (Tile.EBONSTONE, Tile.CRIMSTONE, Tile.PEARLSTONE))
-    grass_hazards = np.isin(
-        world.tiles,
-        (Tile.CORRUPT_GRASS, Tile.CRIMSON_GRASS, Tile.HALLOW_GRASS),
+    all_evil = CORRUPTION_TILES + CRIMSON_TILES + HALLOW_TILES
+    for src_biome, mapping in INFECTED_TILE_MAP.items():
+        del src_biome
+        for pure, infected in mapping.items():
+            world.tiles[world.tiles == infected] = pure
+    world.tiles[np.isin(world.tiles, (Tile.CORRUPT_THORNS, Tile.CRIMSON_THORNS))] = Tile.AIR
+    world.biomes[np.isin(world.biomes, (Biome.CORRUPTION, Biome.CRIMSON, Biome.HALLOW))] = (
+        Biome.FOREST
     )
-    world.tiles[stone_hazards] = Tile.STONE
-    world.tiles[grass_hazards] = Tile.GRASS
-    world.biomes[np.isin(world.biomes, tuple(_HAZARD_TILES))] = Biome.FOREST
+    del all_evil
 
 
-def _seed_media_hazards(world: GeneratedWorld, scenario: str) -> tuple[Biome, ...]:
+def _seed_media_hazards(world: GeneratedWorld, scenario: str, technique: str) -> tuple[Biome, ...]:
     _clear_media_hazards(world)
     world.metadata["hardmode"] = True
+    # Ensure convertible Stone bedrock below surface Dirt so underground fronts visibly march
+    # while surface Grass/Dirt stays faithful to 1.4.5.7 (Dirt never turns to stone).
+    h, w = world.shape
+    for x in range(w):
+        rock_start = min(h - 10, int(world.surface[x]) + 18)
+        col = world.tiles[rock_start:, x]
+        col[col == Tile.DIRT] = Tile.STONE
+    if technique == "chlorophyte":
+        # Jungle Mud pocket around the Chlorophyte cluster so real Mud growth & purification occur!
+        mud_region = world.tiles[55:125, 102:165]
+        mud_region[np.isin(mud_region, (Tile.STONE, Tile.DIRT))] = Tile.MUD
+        world.biomes[55:125, 102:165] = Biome.JUNGLE
+
     evil = Biome.CORRUPTION if world.config.evil is Evil.CORRUPTION else Biome.CRIMSON
     hazards = (evil, Biome.HALLOW) if scenario == "all" else (evil,)
     for index, biome in enumerate(hazards):
-        x0, x1 = (105, 111) if index == 0 else (155, 161)
+        x0, x1 = (94, 102) if index == 0 else (158, 166)
         patch = world.tiles[:, x0:x1]
-        valid = np.isin(patch, (Tile.STONE, Tile.GRASS, Tile.JUNGLE_GRASS, Tile.SAND, Tile.ICE))
-        stone, grass = _HAZARD_TILES[biome]
-        grassy = valid & np.isin(patch, (Tile.GRASS, Tile.JUNGLE_GRASS))
-        patch[valid & ~grassy] = stone
-        patch[grassy] = grass
-        world.biomes[:, x0:x1][valid] = biome
+        lut = INFECTED_TILE_MAP[biome]
+        converted_mask = np.zeros(patch.shape, dtype=bool)
+        for pure, infected in lut.items():
+            m = patch == pure
+            patch[m] = infected
+            converted_mask |= m
+        world.biomes[:, x0:x1][converted_mask] = biome
     return hazards
 
 
-def _install_media_containment(world: GeneratedWorld, technique: str) -> tuple[np.ndarray, int]:
+def _install_media_containment(world: GeneratedWorld, technique: str) -> int:
     barrier_x = 120
     if technique == "trench":
         world.tiles[:, barrier_x - 1 : barrier_x + 2] = Tile.AIR
         world.walls[:, barrier_x - 1 : barrier_x + 2] = Wall.NONE
         world.liquid_amount[:, barrier_x - 1 : barrier_x + 2] = 0
         world.liquid_kind[:, barrier_x - 1 : barrier_x + 2] = Liquid.NONE
+        # Line top surface grass lip with Wood (canonical Terraria thorn-proof trench!).
+        for edge_x in (barrier_x - 2, barrier_x + 2):
+            ty = int(np.clip(world.surface[edge_x], 2, world.shape[0] - 12))
+            world.tiles[ty - 1 : ty + 10, edge_x] = Tile.WOOD
     elif technique == "sunflowers":
-        for x in range(barrier_x - 8, barrier_x + 9, 2):
+        for x in range(barrier_x - 6, barrier_x + 9, 2):
             y = int(np.clip(world.surface[x], 2, world.shape[0] - 2))
             world.tiles[y - 1, x] = Tile.SUNFLOWER
     elif technique == "chlorophyte":
-        world.tiles[95:98, barrier_x - 1 : barrier_x + 2] = Tile.CHLOROPHYTE
+        world.tiles[82:87, barrier_x - 1 : barrier_x + 4] = Tile.CHLOROPHYTE
     else:
-        x0, x1, top, bottom = 117, 151, 30, 120
+        x0, x1, top, bottom = 115, 151, 22, 118
         world.tiles[top:bottom, x0 : x0 + 3] = Tile.OBSIDIAN_BRICK
         world.tiles[top:bottom, x1 - 3 : x1] = Tile.OBSIDIAN_BRICK
         world.tiles[top : top + 3, x0:x1] = Tile.OBSIDIAN_BRICK
         world.tiles[bottom - 3 : bottom, x0:x1] = Tile.OBSIDIAN_BRICK
-    return np.zeros(world.shape, dtype=bool), barrier_x
-
-
-def _advance_media_hazards(
-    world: GeneratedWorld,
-    hazards: tuple[Biome, ...],
-    protected: np.ndarray,
-    rng: np.random.Generator,
-    *,
-    iterations: int,
-) -> None:
-    del hazards, protected
-    advance_biome_spread(world, rng, iterations=iterations)
+    return barrier_x
 
 
 def build_hazard_containment_animation() -> None:
     scenarios = (
         ("corruption", "Violet Quarantine", Evil.CORRUPTION, "trench", "THREE-TILE TRENCH"),
         ("crimson", "Red Garden", Evil.CRIMSON, "sunflowers", "SUNFLOWER CORDON"),
-        (
-            "corruption",
-            "Verdant Defense",
-            Evil.CORRUPTION,
-            "chlorophyte",
-            "CHLOROPHYTE DEFENSE",
-        ),
+        ("corruption", "Verdant Defense", Evil.CORRUPTION, "chlorophyte", "CHLOROPHYTE DEFENSE"),
         ("all", "Three Front Siege", Evil.CRIMSON, "bastion", "BRICK BASTION"),
     )
-    states: list[
-        tuple[str, str, GeneratedWorld, tuple[Biome, ...], np.ndarray, int, np.random.Generator]
-    ] = []
+    states = []
     for scenario, seed, evil, technique, title in scenarios:
         source = generate_world(WorldConfig(seed=seed, evil=evil, scale=WorldScale.SMALL))
         x = int(source.metadata["spawn_x"])
         world = crop_world(source, x - 120, int(source.surface[x]) - 24, 240, 140)
-        hazards = _seed_media_hazards(world, scenario)
-        protected, barrier_x = _install_media_containment(world, technique)
+        hazards = _seed_media_hazards(world, scenario, technique)
+        barrier_x = _install_media_containment(world, technique)
         rng = np.random.default_rng(world.config.seed_value ^ 0x48415A)
-        states.append((title, seed, world, hazards, protected, barrier_x, rng))
+        states.append((title, technique, world, hazards, barrier_x, rng))
 
     frames: list[Image.Image] = []
-    for cycle in range(8):
+    for cycle in range(10):
         cards: list[Image.Image] = []
-        for title, seed, world, hazards, protected, barrier_x, rng in states:
+        for title, technique, world, hazards, barrier_x, rng in states:
             counts = [int(np.count_nonzero(world.biomes == biome)) for biome in hazards]
             count_text = "/".join(f"{count:,}" for count in counts)
-            image = render_world(world, scale=2, markers=False, biome_overlay=True)
+            image = render_world(world, scale=2, markers=False, biome_overlay=False)
             draw = ImageDraw.Draw(image)
             draw.line((barrier_x * 2, 0, barrier_x * 2, image.height - 1), fill=GOLD, width=2)
             cards.append(
                 add_title_bar(
                     image,
                     title,
-                    f"controlled crop | batch {cycle:02d} | infected {count_text}",
+                    f"1.4.5.7 rules | step {cycle:02d} | infected {count_text}",
                 )
             )
-            if cycle < 7:
-                _advance_media_hazards(
+            if cycle < 9:
+                advance_biome_spread(
                     world,
-                    hazards,
-                    protected,
                     rng,
-                    iterations=4,
+                    iterations=5,
+                    grow_thorns=(technique != "trench"),
                 )
         frames.append(_card_grid(cards))
-    frames[0].save(
+
+    qframes = _quantize_frames(frames)
+    qframes[0].save(
         MEDIA / "containment_lab.gif",
         save_all=True,
-        append_images=frames[1:],
-        duration=[700] * (len(frames) - 1) + [1800],
+        append_images=qframes[1:],
+        duration=[540] * (len(qframes) - 1) + [1800],
         loop=0,
         optimize=True,
         disposal=2,
@@ -659,38 +810,22 @@ def build_biome_study() -> None:
     )
     cards: list[Image.Image] = []
     selected_seeds: dict[str, str] = {}
-    used_seeds: set[str] = set()
-    scale = 6
-    crop_width, crop_height = 48, 72
+    scale = 4
+    crop_width, crop_height = 96, 64
     for label, evil in studies:
-        best: tuple[float, str, GeneratedWorld, int, int, int, str] | None = None
-        for seed in (fixed_seeds[label],):
-            if seed in used_seeds:
-                continue
-            if label != "UNDERGROUND OCEAN" and seed in {"Ash Compass", "Frost Engine"}:
-                continue
-            base_world = _biome_candidate_world(seed, evil)
-            if label == "UNDERGROUND OCEAN" and not base_world.metadata.get("ocean_cave_generated"):
-                continue
-            world, mask, center, surface_aligned, descriptor = _biome_subject(base_world, label)
-            left, top, score, subject_count = _best_subject_crop(
-                world,
-                mask,
-                center,
-                crop_width,
-                crop_height,
-                surface_aligned=surface_aligned,
-            )
-            candidate = (score, seed, world, left, top, subject_count, descriptor)
-            if best is None or candidate[0] > best[0]:
-                best = candidate
-        if best is None:
-            raise RuntimeError(f"No unused biome seed available for {label}")
-        score, seed, world, left, top, subject_count, descriptor = best
-        del score
-        used_seeds.add(seed)
+        seed = fixed_seeds[label]
+        base_world = _biome_candidate_world(seed, evil)
+        world, mask, center, surface_aligned, descriptor = _biome_subject(base_world, label)
+        left, top, _score, subject_count = _best_subject_crop(
+            world,
+            mask,
+            center,
+            crop_width,
+            crop_height,
+            surface_aligned=surface_aligned,
+        )
         selected_seeds[label] = seed
-        image = detail(world, left, top, crop_width, crop_height, scale)
+        image = detail(world, left, top, crop_width, crop_height, scale, biome_overlay=False)
         cards.append(
             add_title_bar(
                 image,
@@ -699,19 +834,7 @@ def build_biome_study() -> None:
             )
         )
 
-    columns = 2
-    gap = 8
-    rows = math.ceil(len(cards) / columns)
-    card_width, card_height = cards[0].size
-    canvas = Image.new(
-        "RGB",
-        (columns * card_width + (columns - 1) * gap, rows * card_height + (rows - 1) * gap),
-        BG,
-    )
-    for index, card in enumerate(cards):
-        x = (index % columns) * (card_width + gap)
-        y = (index // columns) * (card_height + gap)
-        canvas.paste(card, (x, y))
+    canvas = _card_grid(cards, columns=2)
     canvas.save(MEDIA / "biome_atlas.png", optimize=True)
     (MEDIA / "biome_seeds.json").write_text(
         json.dumps(selected_seeds, indent=2),
@@ -732,14 +855,22 @@ def _biome_subject(
         x = int(world.metadata["spawn_x"])
         return (
             world,
-            world.biomes == Biome.FOREST,
+            (world.biomes == Biome.FOREST)
+            | (world.tiles == Tile.TREE)
+            | (world.tiles == Tile.LEAF),
             (x, int(world.surface[x])),
             True,
-            "{count} tiles",
+            "{count:,} Forest tiles",
         )
     if label == "SNOW":
         x = int(world.metadata["snow_x"])
-        return world, world.biomes == Biome.SNOW, (x, int(world.surface[x])), True, "{count} tiles"
+        return (
+            world,
+            world.biomes == Biome.SNOW,
+            (x, int(world.surface[x])),
+            True,
+            "{count:,} Snow tiles",
+        )
     if label == "DESERT":
         x = int(world.metadata["desert_x"])
         return (
@@ -747,7 +878,7 @@ def _biome_subject(
             world.biomes == Biome.DESERT,
             (x, int(world.surface[x])),
             True,
-            "{count} tiles",
+            "{count:,} Desert tiles",
         )
     if label == "JUNGLE":
         x = int(world.metadata["jungle_x"])
@@ -756,33 +887,37 @@ def _biome_subject(
             world.biomes == Biome.JUNGLE,
             (x, int(world.surface[x])),
             True,
-            "{count} tiles",
+            "{count:,} Jungle tiles",
         )
     if label == "CORRUPTION":
         x = int(world.metadata["evil_x"])
         return (
             world,
-            np.isin(world.tiles, (Tile.EBONSTONE, Tile.CORRUPT_GRASS)),
+            np.isin(world.tiles, CORRUPTION_TILES),
             (x, int(world.surface[x])),
             True,
-            "{count} tiles",
+            "{count:,} Corrupt tiles",
         )
     if label == "CRIMSON":
         x = int(world.metadata["evil_x"])
         return (
             world,
-            np.isin(world.tiles, (Tile.CRIMSTONE, Tile.CRIMSON_GRASS)),
+            np.isin(world.tiles, CRIMSON_TILES),
             (x, int(world.surface[x])),
             True,
-            "{count} tiles",
+            "{count:,} Crimson tiles",
         )
     if label == "GLOWING MUSHROOM":
-        mask = (world.walls == Wall.MUSHROOM) | (world.tiles == Tile.MUSHROOM_GRASS)
-        return world, mask, _mask_anchor(mask), False, "{count} Mushroom tiles"
+        mask = (
+            (world.walls == Wall.MUSHROOM)
+            | (world.tiles == Tile.MUSHROOM_GRASS)
+            | (world.tiles == Tile.GIANT_MUSHROOM)
+        )
+        return world, mask, _mask_anchor(mask), False, "{count:,} Mushroom tiles"
     if label == "METEORITE":
         meteor_world = _with_media_meteorite(world)
         mask = meteor_world.tiles == Tile.METEORITE
-        return meteor_world, mask, _mask_anchor(mask), True, "{count} Meteorite tiles"
+        return meteor_world, mask, _mask_anchor(mask), True, "{count:,} Meteorite tiles"
     if label == "UNDERGROUND OCEAN":
         marker = next(marker for marker in world.structures if marker.kind == "Underground ocean")
         mask = np.zeros(world.shape, dtype=bool)
@@ -791,10 +926,11 @@ def _biome_subject(
         mask[y0:y1, x0:x1] = (world.liquid_kind[y0:y1, x0:x1] == Liquid.WATER) & (
             world.liquid_amount[y0:y1, x0:x1] > 0
         )
-        return world, mask, _marker_anchor(world, "Underground ocean"), False, "{count} water tiles"
+        anchor = _marker_anchor(world, "Underground ocean") or (x0, y0)
+        return world, mask, anchor, False, "{count:,} water tiles"
     if label == "SPIDER NEST":
-        mask = world.walls == Wall.SPIDER
-        return world, mask, _mask_anchor(mask), False, "{count} Spider Wall tiles"
+        mask = (world.walls == Wall.SPIDER) | (world.tiles == Tile.COBWEB)
+        return world, mask, _mask_anchor(mask), False, "{count:,} Spider Nest tiles"
     raise ValueError(f"Unknown biome study {label}")
 
 
@@ -810,21 +946,15 @@ def _best_subject_crop(
     best_score = -1.0
     best_position = (0, 0, 0)
     center_x, center_y = center
-    minimum_center = max(crop_width // 2, center_x - 18)
-    maximum_center = min(world.shape[1] - crop_width // 2, center_x + 18)
-    for candidate_center in range(minimum_center, maximum_center + 1):
-        left = int(
-            np.clip(
-                candidate_center - crop_width // 2,
-                0,
-                world.shape[1] - crop_width,
-            )
-        )
+    minimum_center = max(crop_width // 2, center_x - 24)
+    maximum_center = min(world.shape[1] - crop_width // 2, center_x + 24)
+    for candidate_center in range(minimum_center, maximum_center + 1, 2):
+        left = int(np.clip(candidate_center - crop_width // 2, 0, world.shape[1] - crop_width))
         if surface_aligned:
-            top_candidates = [int(world.surface[candidate_center]) - 8]
+            top_candidates = [int(world.surface[candidate_center]) - 22]
         else:
             base_top = center_y - crop_height // 2
-            top_candidates = range(base_top - 8, base_top + 9, 4)
+            top_candidates = list(range(base_top - 10, base_top + 11, 5))
         for top_candidate in top_candidates:
             top = int(np.clip(top_candidate, 0, world.shape[0] - crop_height))
             local_subject = subject_mask[top : top + crop_height, left : left + crop_width]
@@ -908,6 +1038,7 @@ def _depth_name(world: GeneratedWorld, tile_y: int) -> str:
 
 
 def build_depth_descent() -> None:
+    """True 1:1 native-aspect vertical descent from Space to Underworld (zero stretching)."""
     world = _with_media_meteorite(
         generate_world(
             WorldConfig(
@@ -918,53 +1049,57 @@ def build_depth_descent() -> None:
             )
         )
     )
-    scale = 960 / world.shape[1]
-    vertical_exaggeration = 1.7
-    base_image = overview(world)
-    scale_y = base_image.height / world.shape[0]
-    world_image = base_image.resize(
-        (base_image.width, round(base_image.height * vertical_exaggeration)),
-        Image.Resampling.NEAREST,
-    )
-    grid = ImageDraw.Draw(world_image, "RGBA")
-    for tile_x in range(0, world.shape[1], 500):
-        screen_x = tile_x * scale
-        grid.line((screen_x, 0, screen_x, world_image.height), fill=(231, 237, 247, 34), width=1)
-    for tile_y in range(0, world.shape[0], 100):
-        screen_y = round(tile_y * scale_y * vertical_exaggeration)
-        grid.line((0, screen_y, world_image.width, screen_y), fill=(231, 237, 247, 38), width=1)
-    for tile_y, color in (
-        (round(world.layers.world_surface * 0.67), (99, 211, 193, 220)),
-        (world.layers.world_surface, (110, 215, 232, 230)),
-        (world.layers.rock_layer, (228, 184, 92, 230)),
-        (world.layers.underworld, (239, 98, 98, 230)),
-    ):
-        screen_y = round(tile_y * scale_y * vertical_exaggeration)
-        grid.line((0, screen_y, world_image.width, screen_y), fill=color, width=2)
+    # Pick a scenic 960-tile-wide native vertical column containing a Floating Island +
+    # surface landmarks + Hardmode V + Underworld Ruined Houses at exact 1:1 square pixels!
+    slice_w = 960
+    islands = [m for m in world.structures if m.kind == "Floating island"]
+    center_x = islands[0].x + islands[0].width // 2 if islands else world.shape[1] // 2
+    left_x = int(np.clip(center_x - slice_w // 2, 350, world.shape[1] - 350 - slice_w))
+    full_strip = render_world(
+        world,
+        scale=1,
+        markers=False,
+        biome_overlay=False,
+        material_texture=False,
+    ).crop((left_x, 0, left_x + slice_w, world.shape[0]))
 
-    viewport_width, viewport_height = world_image.width, 238
-    maximum_y = world_image.height - viewport_height
-    down = [round(maximum_y * (0.5 - 0.5 * math.cos(math.pi * step / 27))) for step in range(28)]
-    positions = [down[0]] * 4 + down + [down[-1]] * 7 + list(reversed(down[1:-1]))
+    grid = ImageDraw.Draw(full_strip, "RGBA")
+    for x_off in range(0, slice_w, 160):
+        grid.line((x_off, 0, x_off, full_strip.height), fill=(231, 237, 247, 24), width=1)
+    for tile_y in range(0, world.shape[0], 100):
+        grid.line((0, tile_y, slice_w, tile_y), fill=(231, 237, 247, 30), width=1)
+    for tile_y, color in (
+        (round(world.layers.world_surface * 0.67), (99, 211, 193, 210)),
+        (world.layers.world_surface, (110, 215, 232, 225)),
+        (world.layers.rock_layer, (228, 184, 92, 225)),
+        (world.layers.underworld, (239, 98, 98, 225)),
+    ):
+        grid.line((0, tile_y, slice_w, tile_y), fill=color, width=2)
+
+    viewport_h = 260
+    max_top = full_strip.height - viewport_h
+    down = [round(max_top * (0.5 - 0.5 * math.cos(math.pi * step / 25))) for step in range(26)]
+    positions = [down[0]] * 3 + down + [down[-1]] * 5 + list(reversed(down[1:-1]))
     frames: list[Image.Image] = []
 
     for top in positions:
-        tile_y = round((top + viewport_height // 2) / (scale_y * vertical_exaggeration))
+        tile_y = top + viewport_h // 2
         layer = _depth_name(world, tile_y)
-        crop = world_image.crop((0, top, viewport_width, top + viewport_height))
+        crop = full_strip.crop((0, top, slice_w, top + viewport_h))
         frames.append(
             add_title_bar(
                 crop,
                 layer,
-                f"Depth {tile_y:03d}",
+                f"Depth {tile_y:04d}  |  1:1 native tiles (x = {left_x}..{left_x + slice_w})",
             )
         )
 
-    frames[0].save(
+    qframes = _quantize_frames(frames)
+    qframes[0].save(
         MEDIA / "depth_descent.gif",
         save_all=True,
-        append_images=frames[1:],
-        duration=220,
+        append_images=qframes[1:],
+        duration=200,
         loop=0,
         optimize=True,
         disposal=2,
@@ -1012,20 +1147,23 @@ def _max_pool(values: np.ndarray, factor: int) -> np.ndarray:
 def build_spawn_heatmap() -> None:
     world = _with_media_meteorite(_large_reference_world())
     scores = _spawn_heat_scores(world)
-    factor = 3
-    pooled = _max_pool(scores, factor)
-    heat = Image.fromarray(_viridis(pooled), mode="RGB").resize(
+    pooled = _max_pool(scores, 3)
+    # Gamma lift keeps moderate underground cavern floor opportunity visually legible.
+    display = np.where(pooled > 0, np.power(pooled, 0.65), 0.0)
+    heat = Image.fromarray(_viridis(display), mode="RGB").resize(
         (1400, 400),
         Image.Resampling.NEAREST,
     )
     base = render_world(
         world,
         scale=1,
-        biome_overlay=True,
+        biome_overlay=False,
         markers=False,
         material_texture=False,
+        desaturate_base=True,
     ).resize((1400, 400), Image.Resampling.NEAREST)
-    alpha = Image.fromarray(np.uint8(np.clip(pooled * 0.90, 0.10, 0.82) * 255)).resize(
+    alpha_arr = np.where(display > 0, np.clip(0.55 + display * 0.42, 0.55, 0.96), 0.0)
+    alpha = Image.fromarray((alpha_arr * 255).astype(np.uint8)).resize(
         (1400, 400),
         Image.Resampling.NEAREST,
     )
@@ -1033,27 +1171,29 @@ def build_spawn_heatmap() -> None:
     canvas = Image.new("RGB", (1560, 610), BG)
     canvas.paste(blended, (80, 94))
     draw = ImageDraw.Draw(canvas)
+    draw.rectangle((79, 93, 1480, 494), outline="#263449", width=1)
+
     title = f"SPAWN HEAT MAP | {LARGE_WORLD_SEED.upper()}"
-    title_font = font(24, bold=True)
+    title_font = font(22, bold=True)
     draw.text(
-        ((canvas.width - draw.textlength(title, font=title_font)) / 2, 8),
+        ((canvas.width - draw.textlength(title, font=title_font)) / 2, 10),
         title,
         fill=TEXT,
         font=title_font,
     )
     subtitle = (
-        "eligible ground-candidate column mass | source-backed search geometry"
-        " | no biome/light weights"
+        "eligible ground-candidate column mass | desaturated terrain basemap | "
+        "source-backed 2x3 clearance"
     )
     subtitle_font = font(13)
     draw.text(
-        ((canvas.width - draw.textlength(subtitle, font=subtitle_font)) / 2, 43),
+        ((canvas.width - draw.textlength(subtitle, font=subtitle_font)) / 2, 42),
         subtitle,
         fill=MUTED,
         font=subtitle_font,
     )
 
-    legend_y = 70
+    legend_y = 68
     gradient = np.linspace(0, 1, 260, dtype=np.float32)[None, :]
     gradient_image = Image.fromarray(_viridis(gradient), mode="RGB").resize((260, 12))
     canvas.paste(gradient_image, (650, legend_y))
@@ -1067,7 +1207,7 @@ def build_spawn_heatmap() -> None:
     )
     for index, line in enumerate(lines):
         draw.text(
-            ((canvas.width - draw.textlength(line, font=font(12))) / 2, 516 + index * 23),
+            ((canvas.width - draw.textlength(line, font=font(12))) / 2, 514 + index * 23),
             line,
             fill=TEXT,
             font=font(12),

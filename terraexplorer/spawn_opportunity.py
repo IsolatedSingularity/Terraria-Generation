@@ -33,6 +33,9 @@ PASSABLE = (
     Tile.GEM_TREE,
     Tile.MINECART_TRACK,
     Tile.SUNFLOWER,
+    Tile.CORRUPT_THORNS,
+    Tile.CRIMSON_THORNS,
+    Tile.GIANT_MUSHROOM,
 )
 
 

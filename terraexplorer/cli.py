@@ -29,12 +29,17 @@ def _parser() -> argparse.ArgumentParser:
         "--difficulty",
         choices=[item.value for item in Difficulty],
         default="classic",
+        help="World difficulty label (metadata-only; active generation does not branch on it yet)",
     )
     generate.add_argument("--hardmode", action="store_true")
     generate.add_argument("--png", type=Path, help="PNG output path")
     generate.add_argument("--npz", type=Path, help="Compressed NumPy output path")
     generate.add_argument("--json", type=Path, help="Pass/metadata JSON output path")
-    generate.add_argument("--gif", type=Path, help="Preview generation GIF output path")
+    generate.add_argument(
+        "--gif",
+        type=Path,
+        help="Generation milestone GIF output path (uses the same scale and config)",
+    )
     generate.add_argument("--quiet", action="store_true")
 
     passes = subcommands.add_parser("passes", help="Print the complete fidelity catalogue")
@@ -75,7 +80,7 @@ def _generate(args: argparse.Namespace) -> int:
     world = generate_world(config, None if args.quiet else _progress)
     if not args.quiet:
         print()
-    png_path = args.png or Path("Plots/terraexplorer_world.png")
+    png_path = args.png or Path("terraexplorer_world.png")
     save_png(world, png_path, 4 if config.scale is WorldScale.PREVIEW else 1, markers=True)
     if args.npz:
         save_npz(world, args.npz)
@@ -83,14 +88,7 @@ def _generate(args: argparse.Namespace) -> int:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(summary_json(world), encoding="utf-8")
     if args.gif:
-        preview_config = WorldConfig(
-            config.seed,
-            WorldScale.PREVIEW,
-            config.evil,
-            config.difficulty,
-            config.hardmode,
-        )
-        save_generation_gif(preview_config, args.gif)
+        save_generation_gif(config, args.gif)
     print(
         f"Generated {world.shape[1]}x{world.shape[0]} in "
         f"{world.metadata['generation_seconds']:.3f}s -> {png_path}"

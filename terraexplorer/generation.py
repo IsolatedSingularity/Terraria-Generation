@@ -16,7 +16,17 @@ import numpy.typing as npt
 from terraexplorer.config import Evil, WorldScale
 from terraexplorer.geometry import smooth_noise_1d, stamp_ellipse, stamp_walk, surface_candidates
 from terraexplorer.model import GeneratedWorld, StructureMarker
-from terraexplorer.tiles import Biome, Liquid, Tile, Wall
+from terraexplorer.tiles import (
+    CORRUPTION_TILES,
+    CRIMSON_TILES,
+    HALLOW_TILES,
+    INFECTED_TILE_MAP,
+    PURIFY_TILE_MAP,
+    Biome,
+    Liquid,
+    Tile,
+    Wall,
+)
 
 PassHandler = Callable[[GeneratedWorld, np.random.Generator], None]
 
@@ -908,9 +918,162 @@ def evil_biome(world: GeneratedWorld, rng: np.random.Generator) -> None:
                 (side * float(rng.uniform(0.45, 0.9)), float(rng.uniform(-0.2, 0.3))),
                 _ORE_HOSTS,
             )
-    evil_tiles = np.isin(world.tiles, (evil_stone, evil_grass))
+    evil_tiles = np.isin(
+        world.tiles, CORRUPTION_TILES if world.config.evil is Evil.CORRUPTION else CRIMSON_TILES
+    )
     world.biomes[evil_tiles] = biome_id
     advance_biome_spread(world, rng, iterations=int(_pick(world, 2, 4)))
+
+
+def _build_conversion_lut(mapping: dict[Tile, Tile]) -> npt.NDArray[np.uint8]:
+    lut = np.zeros(256, dtype=np.uint8)
+    for source_tile, target_tile in mapping.items():
+        lut[int(source_tile)] = int(target_tile)
+    return lut
+
+
+_CONVERSION_LUTS: dict[Biome, npt.NDArray[np.uint8]] = {
+    biome: _build_conversion_lut(mapping) for biome, mapping in INFECTED_TILE_MAP.items()
+}
+_PURIFY_LUT = _build_conversion_lut(PURIFY_TILE_MAP)
+_NON_SOLID_FOR_GRASS = (
+    Tile.AIR,
+    Tile.FLOWER,
+    Tile.VINE,
+    Tile.CACTUS,
+    Tile.COBWEB,
+    Tile.SUNFLOWER,
+    Tile.CORRUPT_THORNS,
+    Tile.CRIMSON_THORNS,
+    Tile.POT,
+    Tile.TREE,
+)
+
+
+def _exposed_dirt_mask(world: GeneratedWorld) -> npt.NDArray[np.bool_]:
+    """Match WorldGen.SpreadGrass exposure check: 8-neighbor open air and no lava."""
+    non_solid = np.isin(world.tiles, _NON_SOLID_FOR_GRASS)
+    lava = (world.liquid_kind == Liquid.LAVA) & (world.liquid_amount > 0)
+    h, w = world.shape
+    near_open = np.zeros(world.shape, dtype=bool)
+    near_lava = np.zeros(world.shape, dtype=bool)
+    for dy in (-1, 0, 1):
+        sy0, sy1 = max(0, -dy), min(h, h - dy)
+        ty0, ty1 = max(0, dy), min(h, h + dy)
+        for dx in (-1, 0, 1):
+            if dy == 0 and dx == 0:
+                continue
+            sx0, sx1 = max(0, -dx), min(w, w - dx)
+            tx0, tx1 = max(0, dx), min(w, w + dx)
+            near_open[ty0:ty1, tx0:tx1] |= non_solid[sy0:sy1, sx0:sx1]
+            near_lava[ty0:ty1, tx0:tx1] |= lava[sy0:sy1, sx0:sx1]
+    under_sunflower = np.zeros(world.shape, dtype=bool)
+    under_sunflower[1:] = world.tiles[:-1] == Tile.SUNFLOWER
+    return (world.tiles == Tile.DIRT) & near_open & ~near_lava & ~under_sunflower
+
+
+def _step_chlorophyte(
+    world: GeneratedWorld,
+    rng: np.random.Generator,
+    evil_biome_id: Biome,
+) -> None:
+    """Port Terraria 1.4.5.7 Chlorophyte growth into Mud and [-6,+6] evil purification.
+
+    Source: WorldGen.cs:71383-71422 (hardUpdateWorld, type == 211).
+    """
+    chloro_pos = np.argwhere(world.tiles == Tile.CHLOROPHYTE)
+    if not len(chloro_pos):
+        return
+    h, w = world.shape
+    # Sample active Chlorophyte tiles proportional to world scale to match batch cadence.
+    sample_count = min(len(chloro_pos), max(8, len(chloro_pos) // 3))
+    sampled = chloro_pos[rng.choice(len(chloro_pos), size=sample_count, replace=False)]
+
+    # 1. Grow into adjacent Mud / Jungle Grass (subject to local density cap).
+    cap = 40 if world.config.scale is WorldScale.SMALL else 18
+    cap_radius = 12 if world.config.scale is WorldScale.SMALL else 7
+    local_counts = _nearby_tile_count(world.tiles, Tile.CHLOROPHYTE, cap_radius)
+    directions = np.array(((1, 0), (-1, 0), (0, 1), (0, -1)), dtype=np.int64)
+    grow_mask = rng.random(len(sampled)) < (2.0 / 3.0)
+    growers = sampled[grow_mask]
+    if len(growers):
+        step = directions[rng.integers(0, 4, size=len(growers))]
+        dest = growers + step
+        in_bounds = (
+            (dest[:, 0] >= 2) & (dest[:, 0] < h - 2) & (dest[:, 1] >= 2) & (dest[:, 1] < w - 2)
+        )
+        dest = dest[in_bounds]
+        if len(dest):
+            dy, dx = dest[:, 0], dest[:, 1]
+            valid = np.isin(world.tiles[dy, dx], (Tile.MUD, Tile.JUNGLE_GRASS)) & (
+                local_counts[dy, dx] < cap
+            )
+            world.tiles[dy[valid], dx[valid]] = Tile.CHLOROPHYTE
+            world.biomes[dy[valid], dx[valid]] = Biome.JUNGLE
+
+    # 2. Active purification Convert(..., 9) in [-6, +6] against evil (not Hallow).
+    evil_sources = CORRUPTION_TILES if evil_biome_id is Biome.CORRUPTION else CRIMSON_TILES
+    offsets = rng.integers(-6, 7, size=(len(sampled) * 2, 2))
+    origins = np.repeat(sampled, 2, axis=0)
+    targets = origins + offsets
+    in_bounds = (
+        (targets[:, 0] >= 2)
+        & (targets[:, 0] < h - 2)
+        & (targets[:, 1] >= 2)
+        & (targets[:, 1] < w - 2)
+    )
+    targets = targets[in_bounds]
+    if len(targets):
+        ty, tx = targets[:, 0], targets[:, 1]
+        is_evil = np.isin(world.tiles[ty, tx], evil_sources)
+        ty, tx = ty[is_evil], tx[is_evil]
+        if len(ty):
+            current = world.tiles[ty, tx]
+            purified = _PURIFY_LUT[current]
+            changed = purified > 0
+            world.tiles[ty[changed], tx[changed]] = purified[changed]
+            is_jungle = purified[changed] == Tile.JUNGLE_GRASS
+            world.biomes[ty[changed][is_jungle], tx[changed][is_jungle]] = Biome.JUNGLE
+            world.biomes[ty[changed][~is_jungle], tx[changed][~is_jungle]] = Biome.FOREST
+            # Clear thorns completely back to air.
+            was_thorn = np.isin(current, (Tile.CORRUPT_THORNS, Tile.CRIMSON_THORNS))
+            world.tiles[ty[was_thorn], tx[was_thorn]] = Tile.AIR
+            world.biomes[ty[was_thorn], tx[was_thorn]] = Biome.SKY
+
+
+def _step_thorns(
+    world: GeneratedWorld,
+    rng: np.random.Generator,
+    evil_biome_id: Biome,
+) -> None:
+    """Grow wispy Corrupt/Crimson thorns above infected grass up to 4 tiles from turf."""
+    evil_grass = Tile.CORRUPT_GRASS if evil_biome_id is Biome.CORRUPTION else Tile.CRIMSON_GRASS
+    thorn_tile = Tile.CORRUPT_THORNS if evil_biome_id is Biome.CORRUPTION else Tile.CRIMSON_THORNS
+    h, w = world.shape
+    near_grass = _nearby_tile_count(world.tiles, evil_grass, 4) > 0
+    grass_or_thorn = (world.tiles == evil_grass) | (world.tiles == thorn_tile)
+    candidates = np.argwhere(grass_or_thorn & near_grass)
+    if not len(candidates):
+        return
+    # Sparse sprouting keeps thorns realistic rather than solid blocks.
+    keep = rng.random(len(candidates)) < 0.08
+    candidates = candidates[keep]
+    if not len(candidates):
+        return
+    # Bias upward/sideways into open air above ground.
+    dirs = np.array(((-1, 0), (-1, -1), (-1, 1), (0, -1), (0, 1)), dtype=np.int64)
+    chosen_dirs = dirs[rng.integers(0, len(dirs), size=len(candidates))]
+    dest = candidates + chosen_dirs
+    valid = (dest[:, 0] >= 1) & (dest[:, 0] < h - 1) & (dest[:, 1] >= 1) & (dest[:, 1] < w - 1)
+    dest = dest[valid]
+    if not len(dest):
+        return
+    ty, tx = dest[:, 0], dest[:, 1]
+    dry_air = (
+        (world.tiles[ty, tx] == Tile.AIR) & (world.liquid_amount[ty, tx] == 0) & near_grass[ty, tx]
+    )
+    world.tiles[ty[dry_air], tx[dry_air]] = thorn_tile
+    world.biomes[ty[dry_air], tx[dry_air]] = evil_biome_id
 
 
 def advance_biome_spread(
@@ -918,100 +1081,205 @@ def advance_biome_spread(
     rng: np.random.Generator,
     *,
     iterations: int = 1,
+    grow_thorns: bool = True,
 ) -> None:
-    """Advance a source-sampled approximation of infectious biome growth.
+    """Advance Terraria 1.4.5.7-faithful infectious biome spread.
 
-    Hardmode sources attempt conversion inside the game's three-tile square
-    reach. Exposed sources receive two attempts per deeper source, reflecting
-    the 1.4.5.7 overground/underground world-update rates without claiming that
-    one batch iteration equals game time. Sunflowers block nearby conversion;
-    Chlorophyte uses its local count-dependent defense against evil only.
+    Source: WorldGen.hardUpdateWorld (WorldGen.cs:71326-71681) and
+    WorldGen.SpreadGrass (WorldGen.cs:77062-77173).
+
+    Key rules preserved from 1.4.5.7:
+    - Dirt, Mud, and Snow NEVER convert directly to stone. Exposed Dirt only
+      grows infected grass along air-adjacent surfaces via SpreadGrass.
+    - Hardmode spreads within a 3-tile square to Stone, Grass, Sand, Hardened
+      Sand, Sandstone, Ice, and (for Evil only) Jungle Grass, preserving each
+      material's distinct converted variant.
+    - Overground sources receive 2x sampling weight relative to deep sources.
+    - Sunflowers block conversion in a 2-tile square.
+    - Chlorophyte blocks Evil (not Hallow) in a 5-tile square using the exact
+      ``Next(-1, 4) < count`` law (100% at >=3, 60% at 2, 40% at 1), actively
+      grows into adjacent Mud/Jungle Grass, and purifies nearby Evil tiles.
     """
 
     evil_biome_id = Biome.CORRUPTION if world.config.evil is Evil.CORRUPTION else Biome.CRIMSON
-    evil_stone = Tile.EBONSTONE if world.config.evil is Evil.CORRUPTION else Tile.CRIMSTONE
-    evil_grass = Tile.CORRUPT_GRASS if world.config.evil is Evil.CORRUPTION else Tile.CRIMSON_GRASS
+    evil_source_tiles = CORRUPTION_TILES if world.config.evil is Evil.CORRUPTION else CRIMSON_TILES
+    evil_grass_tile = (
+        Tile.CORRUPT_GRASS if world.config.evil is Evil.CORRUPTION else Tile.CRIMSON_GRASS
+    )
+    evil_lut = _CONVERSION_LUTS[evil_biome_id]
+    hallow_lut = _CONVERSION_LUTS[Biome.HALLOW]
     hardmode = bool(world.metadata.get("hardmode", world.config.hardmode))
     radius = 3 if hardmode else 1
+    full_rng = isinstance(rng, np.random.Generator)
 
     for _ in range(max(0, iterations)):
-        vulnerable_tiles = (
-            (
-                Tile.DIRT,
-                Tile.STONE,
-                Tile.GRASS,
-                Tile.SAND,
-                Tile.HARDENED_SAND,
-                Tile.SANDSTONE,
-                Tile.ICE,
-                Tile.JUNGLE_GRASS,
-            )
-            if hardmode
-            else (Tile.DIRT, Tile.GRASS)
-        )
-        natural = np.isin(world.tiles, vulnerable_tiles)
-        evil = (world.biomes == evil_biome_id) & np.isin(world.tiles, (evil_stone, evil_grass))
-        hallow = (world.biomes == Biome.HALLOW) & np.isin(
-            world.tiles, (Tile.PEARLSTONE, Tile.HALLOW_GRASS)
-        )
+        exposed_dirt = _exposed_dirt_mask(world)
+        evil = (world.biomes == evil_biome_id) & np.isin(world.tiles, evil_source_tiles)
+        hallow = (world.biomes == Biome.HALLOW) & np.isin(world.tiles, HALLOW_TILES)
         sunflower_nearby = _nearby_tile_count(world.tiles, Tile.SUNFLOWER, 2) > 0
         chlorophyte_count = _nearby_tile_count(world.tiles, Tile.CHLOROPHYTE, 5)
 
         def sampled_growth(
             source: npt.NDArray[np.bool_],
+            lut: npt.NDArray[np.uint8],
+            grass_out: Tile,
             *,
-            allow_jungle: bool,
             chlorophyte_defense: bool,
-        ) -> npt.NDArray[np.bool_]:
-            growth = np.zeros(world.shape, dtype=bool)
+        ) -> tuple[npt.NDArray[np.bool_], npt.NDArray[np.bool_]]:
+            bulk_growth = np.zeros(world.shape, dtype=bool)
+            grass_growth = np.zeros(world.shape, dtype=bool)
             sources = np.argwhere(source)
             if not len(sources):
-                return growth
+                return bulk_growth, grass_growth
             surface_limit = world.surface[sources[:, 1]] + 4
             attempts_per_source = np.where(sources[:, 0] <= surface_limit, 2, 1)
             attempts = np.repeat(sources, attempts_per_source, axis=0)
             if world.metadata.get("downed_plantera"):
                 attempts = attempts[rng.random(len(attempts)) >= 0.5]
             if not len(attempts):
-                return growth
-            offsets = rng.integers(-radius, radius + 1, size=(len(attempts), 2))
-            targets = attempts + offsets
-            valid = (
-                (targets[:, 0] >= 1)
-                & (targets[:, 0] < world.shape[0] - 1)
-                & (targets[:, 1] >= 1)
-                & (targets[:, 1] < world.shape[1] - 1)
-                & np.any(offsets != 0, axis=1)
-            )
-            targets = targets[valid]
-            if not len(targets):
-                return growth
-            target_y, target_x = targets[:, 0], targets[:, 1]
-            accepted = natural[target_y, target_x] & ~sunflower_nearby[target_y, target_x]
-            if not allow_jungle:
-                accepted &= world.tiles[target_y, target_x] != Tile.JUNGLE_GRASS
-            if chlorophyte_defense:
-                counts = chlorophyte_count[target_y, target_x]
-                block_probability = np.where(counts >= 3, 1.0, (counts + 1) / 5.0)
-                block_probability[counts == 0] = 0.0
-                accepted &= rng.random(len(targets)) >= block_probability
-            growth[target_y[accepted], target_x[accepted]] = True
-            return growth
+                return bulk_growth, grass_growth
 
-        evil_growth = sampled_growth(evil, allow_jungle=True, chlorophyte_defense=True)
-        hallow_growth = sampled_growth(hallow, allow_jungle=False, chlorophyte_defense=False)
-        contested = evil_growth & hallow_growth
-        evil_wins = rng.random(world.shape) < 0.5
-        evil_growth &= ~contested | evil_wins
-        hallow_growth &= ~contested | ~evil_wins
-        grass_targets = (Tile.GRASS, Tile.JUNGLE_GRASS) if hardmode else (Tile.DIRT, Tile.GRASS)
-        grass = np.isin(world.tiles, grass_targets)
-        world.tiles[evil_growth & grass] = evil_grass
-        world.tiles[evil_growth & ~grass] = evil_stone
-        world.tiles[hallow_growth & grass] = Tile.HALLOW_GRASS
-        world.tiles[hallow_growth & ~grass] = Tile.PEARLSTONE
-        world.biomes[evil_growth] = evil_biome_id
-        world.biomes[hallow_growth] = Biome.HALLOW
+            # Run primary attempt plus 1.4.5.7's 50% chain re-roll on success.
+            max_chains = 3 if (full_rng and hardmode) else 1
+            active_attempts = attempts
+            for _chain in range(max_chains):
+                if not len(active_attempts):
+                    break
+                offsets = rng.integers(-radius, radius + 1, size=(len(active_attempts), 2))
+                targets = active_attempts + offsets
+                valid = (
+                    (targets[:, 0] >= 1)
+                    & (targets[:, 0] < world.shape[0] - 1)
+                    & (targets[:, 1] >= 1)
+                    & (targets[:, 1] < world.shape[1] - 1)
+                    & np.any(offsets != 0, axis=1)
+                )
+                if not np.any(valid):
+                    break
+                targets = targets[valid]
+                step_offsets = offsets[valid]
+                step_origins = active_attempts[valid]
+                target_y, target_x = targets[:, 0], targets[:, 1]
+                target_tiles = world.tiles[target_y, target_x]
+
+                if hardmode:
+                    can_bulk = lut[target_tiles] > 0
+                else:
+                    # Pre-Hardmode spreads grass only (never stone/sand/ice).
+                    can_bulk = target_tiles == Tile.GRASS
+                # Exposed Dirt spreads grass only at 1-tile adjacency (SpreadGrass)
+                # from infected grass or thorns.
+                adjacent = (np.abs(step_offsets[:, 0]) <= 1) & (np.abs(step_offsets[:, 1]) <= 1)
+                origin_tiles = world.tiles[step_origins[:, 0], step_origins[:, 1]]
+                origin_is_grass = np.isin(
+                    origin_tiles,
+                    (
+                        grass_out,
+                        Tile.CORRUPT_JUNGLE_GRASS,
+                        Tile.CRIMSON_JUNGLE_GRASS,
+                        Tile.CORRUPT_THORNS,
+                        Tile.CRIMSON_THORNS,
+                    ),
+                )
+                can_grass_dirt = exposed_dirt[target_y, target_x] & adjacent & origin_is_grass
+
+                accepted = (can_bulk | can_grass_dirt) & ~sunflower_nearby[target_y, target_x]
+                if chlorophyte_defense:
+                    counts = chlorophyte_count[target_y, target_x]
+                    block_probability = np.where(counts >= 3, 1.0, (counts + 1) / 5.0)
+                    block_probability[counts == 0] = 0.0
+                    accepted &= rng.random(len(targets)) >= block_probability
+
+                if not np.any(accepted):
+                    break
+                acc_bulk = accepted & can_bulk
+                acc_grass = accepted & can_grass_dirt & ~can_bulk
+                bulk_growth[target_y[acc_bulk], target_x[acc_bulk]] = True
+                grass_growth[target_y[acc_grass], target_x[acc_grass]] = True
+                # 50% re-roll from sources that successfully converted a tile.
+                active_attempts = step_origins[accepted]
+                if len(active_attempts):
+                    active_attempts = active_attempts[rng.random(len(active_attempts)) < 0.5]
+
+            return bulk_growth, grass_growth
+
+        evil_bulk, evil_dirt_grass = sampled_growth(
+            evil, evil_lut, evil_grass_tile, chlorophyte_defense=True
+        )
+        hallow_bulk, hallow_dirt_grass = sampled_growth(
+            hallow, hallow_lut, Tile.HALLOW_GRASS, chlorophyte_defense=False
+        )
+
+        evil_any = evil_bulk | evil_dirt_grass
+        hallow_any = hallow_bulk | hallow_dirt_grass
+        contested = evil_any & hallow_any
+        if np.any(contested):
+            evil_wins = rng.random(world.shape) < 0.5
+            evil_bulk &= ~contested | evil_wins
+            evil_dirt_grass &= ~contested | evil_wins
+            hallow_bulk &= ~contested | ~evil_wins
+            hallow_dirt_grass &= ~contested | ~evil_wins
+
+        if np.any(evil_bulk):
+            world.tiles[evil_bulk] = evil_lut[world.tiles[evil_bulk]]
+            world.biomes[evil_bulk] = evil_biome_id
+        if np.any(evil_dirt_grass):
+            world.tiles[evil_dirt_grass] = evil_grass_tile
+            world.biomes[evil_dirt_grass] = evil_biome_id
+        if np.any(hallow_bulk):
+            world.tiles[hallow_bulk] = hallow_lut[world.tiles[hallow_bulk]]
+            world.biomes[hallow_bulk] = Biome.HALLOW
+        if np.any(hallow_dirt_grass):
+            world.tiles[hallow_dirt_grass] = Tile.HALLOW_GRASS
+            world.biomes[hallow_dirt_grass] = Biome.HALLOW
+
+        if full_rng:
+            # Separate 1-tile SpreadGrass creep (WorldGen.cs:77062-77173) so
+            # infected grass visibly runs across exposed Dirt/Grass surfaces.
+            for g_biome, g_tile, g_sources in (
+                (
+                    evil_biome_id,
+                    evil_grass_tile,
+                    (
+                        evil_grass_tile,
+                        Tile.CORRUPT_JUNGLE_GRASS,
+                        Tile.CRIMSON_JUNGLE_GRASS,
+                        Tile.CORRUPT_THORNS,
+                        Tile.CRIMSON_THORNS,
+                    ),
+                ),
+                (Biome.HALLOW, Tile.HALLOW_GRASS, (Tile.HALLOW_GRASS,)),
+            ):
+                g_pos = np.argwhere((world.biomes == g_biome) & np.isin(world.tiles, g_sources))
+                if not len(g_pos):
+                    continue
+                g_offsets = rng.integers(-1, 2, size=(len(g_pos), 2))
+                g_targets = g_pos + g_offsets
+                g_valid = (
+                    (g_targets[:, 0] >= 1)
+                    & (g_targets[:, 0] < world.shape[0] - 1)
+                    & (g_targets[:, 1] >= 1)
+                    & (g_targets[:, 1] < world.shape[1] - 1)
+                    & np.any(g_offsets != 0, axis=1)
+                )
+                if not np.any(g_valid):
+                    continue
+                gy, gx = g_targets[g_valid, 0], g_targets[g_valid, 1]
+                g_ok = (exposed_dirt[gy, gx] | (world.tiles[gy, gx] == Tile.GRASS)) & (
+                    ~sunflower_nearby[gy, gx]
+                )
+                if g_biome is not Biome.HALLOW:
+                    g_counts = chlorophyte_count[gy, gx]
+                    g_block = np.where(g_counts >= 3, 1.0, (g_counts + 1) / 5.0)
+                    g_block[g_counts == 0] = 0.0
+                    g_ok &= rng.random(len(gy)) >= g_block
+                world.tiles[gy[g_ok], gx[g_ok]] = g_tile
+                world.biomes[gy[g_ok], gx[g_ok]] = g_biome
+
+        if full_rng and hardmode:
+            _step_chlorophyte(world, rng, evil_biome_id)
+            if grow_thorns:
+                _step_thorns(world, rng, evil_biome_id)
 
 
 def lakes(world: GeneratedWorld, rng: np.random.Generator) -> None:

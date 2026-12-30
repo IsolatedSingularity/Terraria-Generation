@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 import numpy as np
-import numpy.typing as npt
 
 from terraexplorer.config import Evil, WorldConfig, WorldScale
+from terraexplorer.generation import advance_biome_spread
 from terraexplorer.model import GeneratedWorld
 from terraexplorer.pipeline import generate_world
-from terraexplorer.tiles import Biome, Liquid, Tile, Wall
+from terraexplorer.tiles import CORRUPTION_TILES, Biome, Liquid, Tile, Wall
 
 
 class ContainmentStrategy(StrEnum):
@@ -41,27 +41,12 @@ class CatastropheResult:
     contact_products: dict[str, int]
 
 
-_VULNERABLE = (
-    Tile.DIRT,
-    Tile.STONE,
-    Tile.GRASS,
-    Tile.SAND,
-    Tile.HARDENED_SAND,
-    Tile.SANDSTONE,
-    Tile.ICE,
-    Tile.SNOW,
-    Tile.MUD,
-    Tile.JUNGLE_GRASS,
-)
-
-
 def _containment_baseline(seed: int | str) -> tuple[GeneratedWorld, int, int]:
     """Generate the actual Preview world used by every containment strategy."""
 
     world = generate_world(WorldConfig(seed=seed, evil=Evil.CORRUPTION))
-    infected = (world.biomes == Biome.CORRUPTION) & np.isin(
-        world.tiles, (Tile.EBONSTONE, Tile.CORRUPT_GRASS)
-    )
+    world.metadata["hardmode"] = True
+    infected = (world.biomes == Biome.CORRUPTION) & np.isin(world.tiles, CORRUPTION_TILES)
     infected_columns = np.flatnonzero(np.any(infected, axis=0))
     spawn_x = int(world.metadata.get("spawn_x", world.shape[1] // 2))
     evil_x = int(world.metadata.get("evil_x", infected_columns.mean()))
@@ -83,12 +68,18 @@ def _install_containment(
 ) -> None:
     height, width = world.tiles.shape
     if strategy is ContainmentStrategy.TRENCH:
+        # Canonical Terraria quarantine: 3-tile air trench with wood lip at surface
+        # so thorns cannot bridge the surface gap.
         x0, x1 = max(1, barrier_x - 1), min(width - 1, barrier_x + 2)
         world.tiles[:, x0:x1] = Tile.AIR
         world.walls[:, x0:x1] = Wall.NONE
         world.liquid_amount[:, x0:x1] = 0
         world.liquid_kind[:, x0:x1] = Liquid.NONE
         world.biomes[:, x0:x1] = Biome.FOREST
+        for edge_x in (max(0, x0 - 1), min(width - 1, x1)):
+            top_y = int(world.surface[edge_x])
+            y_end = min(height - 1, top_y + 10)
+            world.tiles[max(1, top_y - 1) : y_end, edge_x] = Tile.WOOD
     elif strategy is ContainmentStrategy.SUNFLOWERS:
         for x in range(max(1, barrier_x - 4), min(width - 1, barrier_x + 5), 2):
             y = int(world.surface[x])
@@ -97,6 +88,11 @@ def _install_containment(
     elif strategy is ContainmentStrategy.CHLOROPHYTE:
         center_y = _chlorophyte_center_y(world, barrier_x)
         world.metadata["containment_chlorophyte_y"] = center_y
+        # Seed a realistic underground Chlorophyte-in-Mud defensive node.
+        y0, y1 = max(2, center_y - 4), min(height - 2, center_y + 5)
+        x0, x1 = max(2, barrier_x - 4), min(width - 2, barrier_x + 5)
+        mud_host = np.isin(world.tiles[y0:y1, x0:x1], (Tile.DIRT, Tile.STONE))
+        world.tiles[y0:y1, x0:x1][mud_host] = Tile.MUD
         cluster = ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1))
         for dx, dy in cluster:
             world.tiles[center_y + dy, barrier_x + dx] = Tile.CHLOROPHYTE
@@ -104,97 +100,13 @@ def _install_containment(
 
 def _chlorophyte_center_y(world: GeneratedWorld, barrier_x: int) -> int:
     infected_y, infected_x = np.nonzero(
-        (world.biomes == Biome.CORRUPTION)
-        & np.isin(world.tiles, (Tile.EBONSTONE, Tile.CORRUPT_GRASS))
+        (world.biomes == Biome.CORRUPTION) & np.isin(world.tiles, CORRUPTION_TILES)
     )
     if not len(infected_y):
         return (world.layers.rock_layer + world.layers.underworld) // 2
     distance = np.abs(infected_x - barrier_x)
     frontier_y = infected_y[distance <= distance.min() + 3]
-    return int(np.clip(np.median(frontier_y), 12, world.shape[0] - 13))
-
-
-def _containment_protection(
-    world: GeneratedWorld,
-    strategy: ContainmentStrategy,
-    barrier_x: int,
-    rng: np.random.Generator,
-) -> npt.NDArray[np.bool_]:
-    del barrier_x
-    protected = np.zeros(world.tiles.shape, dtype=bool)
-    if strategy is ContainmentStrategy.SUNFLOWERS:
-        sunflower = world.tiles == Tile.SUNFLOWER
-        for dy in range(-2, 3):
-            for dx in range(-2, 3):
-                protected |= np.roll(np.roll(sunflower, dy, axis=0), dx, axis=1)
-        protected[:2] = False
-        protected[-2:] = False
-        protected[:, :2] = False
-        protected[:, -2:] = False
-    elif strategy is ContainmentStrategy.CHLOROPHYTE:
-        chlorophyte = world.tiles == Tile.CHLOROPHYTE
-        counts = np.zeros(world.tiles.shape, dtype=np.uint8)
-        for dy in range(-5, 6):
-            for dx in range(-5, 6):
-                counts += np.roll(np.roll(chlorophyte, dy, axis=0), dx, axis=1)
-        counts[:5] = 0
-        counts[-5:] = 0
-        counts[:, :5] = 0
-        counts[:, -5:] = 0
-        block_probability = np.where(counts >= 3, 1.0, (counts + 1) / 5.0)
-        block_probability[counts == 0] = 0.0
-        protected = rng.random(world.tiles.shape) < block_probability
-    return protected
-
-
-def _advance_containment(
-    world: GeneratedWorld,
-    strategy: ContainmentStrategy,
-    barrier_x: int,
-    rng: np.random.Generator,
-    attempts: int,
-) -> None:
-    infected = (world.biomes == Biome.CORRUPTION) & np.isin(
-        world.tiles, (Tile.EBONSTONE, Tile.CORRUPT_GRASS)
-    )
-    vulnerable_grid = np.isin(world.tiles, _VULNERABLE)
-    near_vulnerable = np.zeros(world.tiles.shape, dtype=bool)
-    for dy in range(-3, 4):
-        for dx in range(-3, 4):
-            if dy or dx:
-                near_vulnerable |= np.roll(np.roll(vulnerable_grid, dy, axis=0), dx, axis=1)
-    near_vulnerable[:3] = False
-    near_vulnerable[-3:] = False
-    near_vulnerable[:, :3] = False
-    near_vulnerable[:, -3:] = False
-    sources = np.argwhere(infected & near_vulnerable)
-    if not len(sources):
-        return
-    surface_limit = world.surface[sources[:, 1]] + 4
-    weights = np.where(sources[:, 0] <= surface_limit, 2.0, 1.0)
-    weights /= weights.sum()
-    chosen = sources[rng.choice(len(sources), size=attempts, replace=True, p=weights)]
-    offsets = rng.integers(-3, 4, size=(attempts, 2))
-    targets = chosen + offsets
-    valid = (
-        (targets[:, 0] >= 1)
-        & (targets[:, 0] < world.tiles.shape[0] - 1)
-        & (targets[:, 1] >= 1)
-        & (targets[:, 1] < world.tiles.shape[1] - 1)
-        & np.any(offsets != 0, axis=1)
-    )
-    targets = targets[valid]
-    if not len(targets):
-        return
-    target_y, target_x = targets[:, 0], targets[:, 1]
-    vulnerable = np.isin(world.tiles[target_y, target_x], _VULNERABLE)
-    protection = _containment_protection(world, strategy, barrier_x, rng)
-    accepted = vulnerable & ~protection[target_y, target_x]
-    target_y, target_x = target_y[accepted], target_x[accepted]
-    grass = np.isin(world.tiles[target_y, target_x], (Tile.GRASS, Tile.JUNGLE_GRASS))
-    world.tiles[target_y[grass], target_x[grass]] = Tile.CORRUPT_GRASS
-    world.tiles[target_y[~grass], target_x[~grass]] = Tile.EBONSTONE
-    world.biomes[target_y, target_x] = Biome.CORRUPTION
+    return int(np.clip(np.median(frontier_y), world.layers.rock_layer, world.shape[0] - 13))
 
 
 def simulate_biome_containment(
@@ -203,11 +115,11 @@ def simulate_biome_containment(
     seed: int | str = "Containment Field",
     steps: int = 24,
 ) -> ContainmentResult:
-    """Run a controlled infection experiment with separate source sampling rates.
+    """Run a controlled infection experiment using the 1.4.5.7 spread engine.
 
-    Conversion attempts use Terraria's three-tile neighborhood. The interventions
-    use the 1.4.5.7 Sunflower and Chlorophyte proximity rules. Iterations remain
-    educational batches, not claims of tick-for-tick source parity.
+    Conversion attempts use Terraria 1.4.5.7's three-tile Hardmode reach,
+    separate exposed-Dirt grass creep, two-tile Sunflower block, and
+    five-tile Chlorophyte defense + mud growth/purification.
     """
 
     strategy = ContainmentStrategy(strategy)
@@ -218,7 +130,12 @@ def simulate_biome_containment(
     counts = [int(np.count_nonzero(world.biomes == Biome.CORRUPTION))]
     capture_every = max(1, steps // 6)
     for step in range(1, max(0, steps) + 1):
-        _advance_containment(world, strategy, barrier_x, rng, max(240, world.shape[1] * 5))
+        advance_biome_spread(
+            world,
+            rng,
+            iterations=4,
+            grow_thorns=strategy is not ContainmentStrategy.TRENCH,
+        )
         if step % capture_every == 0 or step == steps:
             frames.append(_clone_world(world))
             counts.append(int(np.count_nonzero(world.biomes == Biome.CORRUPTION)))
